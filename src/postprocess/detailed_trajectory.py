@@ -42,8 +42,8 @@ def generate_detailed_data(problem_def, top, xStar):
     post_len = dims.post_insert_length
     length = dims.length
 
-    stochastic = problem_def.toggles.problem_type.lower() == 'stochastic_gauss_zoh'
-    estimated = problem_def.toggles.feedback_control_type.lower() in ('estimated_state', 'estimated_state_sqrt')
+    stochastic = problem_def.toggles.stochastic
+    estimated = problem_def.toggles.problem_type.lower() == 'estimated_state'
 
     # Coerce to jax - xStar loaded from sol.h5 is numpy, and the gain fori_loop
     # indexes it with a traced loop variable (fine under the optimizer's jit,
@@ -207,9 +207,9 @@ def generate_detailed_data(problem_def, top, xStar):
     # unified Patnaik quantile of the total command). Built here rather than
     # inline above because both need the whole per-arc array at once. The
     # replay always runs the analytic cov/EKF steps, so it always supplies
-    # P_control_arc_hst and never the sqrt factor.
+    # per-arc covariances (block-diagonal P_control_fb) and never the sqrt factor.
     bound_sol_data = {'control_arc_hst': control_arc_hst,
-                      'P_control_arc_hst': P_control_arc_hst}
+                      'P_control_fb': jax.scipy.linalg.block_diag(*P_control_arc_hst)}
     U_norm_bound_arc = top._control_repr.stochastic_constraint_term(problem_def, bound_sol_data)
     # Per-arc -> detailed resolution; the post-insertion tail stays zero.
     U_norm_bound_hst = jnp.zeros((length,)).at[:transfer_len - 1].set(

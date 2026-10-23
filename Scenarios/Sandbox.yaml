@@ -31,6 +31,12 @@ boundary_conditions:
     family_path: 'data/EarthMoon_System/L2_S_Halo.h5'
     Orb_ID: 50
     Start_Idx: 0
+  alpha:                               # Departure phasing variable bounds, as a fraction of the departure orbit's period; min == max pins it
+    min: 0.0
+    max: 0.0
+  beta:                                # Arrival phasing variable bounds, as a fraction of the arrival orbit's period; min == max pins it
+    min: 0.0
+    max: 0.0
 
 engine: # Spacecraft mass/thrust properties (nondimensionalized internally)
   m0: 200      # Initial spacecraft mass [kg]

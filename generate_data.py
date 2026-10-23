@@ -35,12 +35,12 @@ import jax
 jax.config.update('jax_enable_x64', True)
 jax.config.update('jax_platform_name', 'cpu')
 
-from src.problem.case_manifest import load_case_spec
+from src.problem.case_manifest import case_dir as build_case_dir, load_case_spec
 from src.postprocess.detailed_trajectory import generate_detailed_data
 from src.utils.console import banner, saved, step
 from src.utils.io import yaml_load, load_solution, save_results
 from src.stochastic.mc_runner import EstimatedStateMCRunner, TrueStateMCRunner
-from src.problem.problem_definition import build_problem_def
+from src.problem.problem_definition import Toggles, build_problem_def
 from src.optimization.trajectory_optimization_problem import DeterministicTOP, StochasticTOP
 
 
@@ -54,7 +54,7 @@ def generate_data(xStar, scenario, toggles, case_dir, seed=0, solve_stats=True):
     """
     problem_def = build_problem_def(yaml_load(f"Scenarios/{scenario}.yaml"), toggles)
 
-    stochastic = toggles.problem_type.lower() == 'stochastic_gauss_zoh'
+    stochastic = toggles.stochastic
     top = StochasticTOP(problem_def) if stochastic else DeterministicTOP(problem_def)
 
     print("\n  generating data")
@@ -63,9 +63,9 @@ def generate_data(xStar, scenario, toggles, case_dir, seed=0, solve_stats=True):
 
     if stochastic:
         det = data['Det']
-        runner_cls = (EstimatedStateMCRunner
-                      if toggles.feedback_control_type.lower() in ('estimated_state', 'estimated_state_sqrt')
-                      else TrueStateMCRunner)
+        # Keyed on feedback only. A future representation-specific measurement
+        # update (e.g. higher-order terms) would have to reach the MC runner too.
+        runner_cls = EstimatedStateMCRunner if toggles.problem_type.lower() == 'estimated_state' else TrueStateMCRunner
         runner = runner_cls(problem_def, top._propagator, top._error_propagator, top._control_repr)
         data['MC_Runs'] = runner.run(det, seed=seed)  # prints its own progress bar
 
@@ -76,19 +76,15 @@ def generate_data(xStar, scenario, toggles, case_dir, seed=0, solve_stats=True):
 
 if __name__ == "__main__":
 
-    # Case selection (same style as plot_traj.py). The toggles used to rebuild
-    # the problem come from the case's case.yaml; these just locate the dir.
-    scenario = "L2_S-NRHO_to_L2_N-NRHO"
-    Problem_Type = "stochastic_gauss_zoh"          # deterministic | stochastic_gauss_zoh
-    Feedback_Control_Type = "true_state"           # true_state | true_state_sqrt | estimated_state | estimated_state_sqrt
-    Measurements = ("range", "range-rate", "angles")
+    # ===== Problem: locates Results/<scenario>/<case>/ (same names as dir_traj_opt.py).
+    # The toggles used to rebuild the problem come from the case's case.yaml.
+    Scenario = "L2_S-NRHO_to_L2_N-NRHO"
+    Problem_Type = "true_state"                    # deterministic | true_state | estimated_state
+    Uncertainty_Repr = "cov"                       # cov | cov_sqrt | cov_per_arc | cov_sqrt_per_arc
+    Measurements = ("range", "range-rate", "angles")   # estimated_state only
 
-    case = Problem_Type
-    if Problem_Type.lower() == 'stochastic_gauss_zoh':
-        case += "_" + Feedback_Control_Type
-        if Feedback_Control_Type.lower() in ('estimated_state', 'estimated_state_sqrt'):
-            case += "_" + "_".join(Measurements)
-    case_dir = f"Results/{scenario}/{case}/"
+    case_dir = build_case_dir(Scenario, Toggles(problem_type=Problem_Type, uncertainty_repr=Uncertainty_Repr,
+                                                measurements=Measurements))
 
     # The reading lives here, not in generate_data().
     scenario_name, toggles = load_case_spec(case_dir)

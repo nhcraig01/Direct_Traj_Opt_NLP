@@ -10,7 +10,7 @@ integration:
 traj_parameters:
   control_arcs: 40
   sub_arcs: 1
-  save_pts_detailed: 11
+  save_pts_detailed: 21
   MC_trials: 1000
 boundary_conditions:
   t0: "2026-01-01T00:00:00"
@@ -24,13 +24,12 @@ boundary_conditions:
     family_path: 'data/EarthMoon_System/L2_N_Halo.h5'
     Orb_ID: 30
     Start_Idx: 0
-  type: "free"
   alpha:
     min: 0.0
-    max: 1.0
+    max: 0.0
   beta:
     min: 0.0
-    max: 1.0
+    max: 0.0
 engine:
   m0: 200
   Isp: 3337

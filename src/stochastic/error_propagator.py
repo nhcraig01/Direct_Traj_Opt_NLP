@@ -7,7 +7,7 @@ orchestrated by StochasticTOP (keeps StochasticTOP.evaluate() branch-free):
     Phat_0 for TrueStateCovPropagator vs. the augmented Phat_0/Ptild_0
     block for a future EstimatedStateCovPropagator).
   - propagate_cov(): the main propagation loop, adding whatever covariance
-    fields (P_hst, P_control_arc_hst, ...) this subclass produces to sol_data.
+    fields (P_X/S_X, P_control_fb/S_control_fb, ...) this subclass produces to sol_data.
   - terminal_constraint_value(): the c_P_Xf-style "is the final error
     within the target bound" constraint value. Lives here (rather than as
     a standalone Constraint operating generically on sol_data) because
@@ -25,7 +25,7 @@ from jax import Array
 from .control_noise import gates2Gexe_vmap
 from .measurement_model import MeasurementModel
 from src.problem.problem_definition import ProblemDefinition
-from src.utils.math_utils import mat_lmax, smooth_val2val
+from src.utils.math_utils import mat_lmax, mat_norm2_leak, smooth_val2val
 
 
 def _lifted_transition_matrices(A_arc_hst: Array, B_arc_hst: Array,
@@ -98,14 +98,14 @@ class ErrorPropagator:
     building its MeasurementModel) construct it from problem_def alone; the
     ones that don't simply inherit this no-op.
 
-    Control-dispersion contract: propagate_cov() stashes the per-arc
-    covariance of the feedback command (K_arc applied to the arc-initial
-    state covariance) in whichever form is natural for the subclass -
-    full-covariance classes write P_control_arc_hst (N_arcs, m, m),
-    square-root classes write S_control_arc_hst (N_arcs, m, k) with
-    S @ S.T == P. ControlRepresentation consumes whichever is present and
-    forms its bound accordingly, so nothing here needs to know about
-    control representation or quantile levels.
+    Control-dispersion contract: propagate_cov() stashes the WHOLE-trajectory
+    covariance of the feedback command - covariance classes write
+    P_control_fb (N_arcs*m, N_arcs*m), sqrt classes write S_control_fb
+    (N_arcs*m, k) with S @ S.T == P. Row block i is arc i. Lifted classes
+    carry the cross-arc blocks; per-arc/estimated classes fill it
+    block-diagonally (no cross-arc correlation). ControlRepresentation forms
+    its objective/constraint terms from it, so nothing here needs to know
+    about control representation or quantile levels.
     """
 
     def __init__(self, problem_def: ProblemDefinition):
@@ -121,7 +121,25 @@ class ErrorPropagator:
         raise NotImplementedError
 
 
-class TrueStateCovPropagator(ErrorPropagator):
+class TrueStateErrorPropagator(ErrorPropagator):
+    """True-state feedback (problem_type 'true_state'): feedback acts on the
+    true state, so the error state is the state deviation alone.
+    REPRS maps uncertainty_repr -> concrete class (filled at module end)."""
+    REPRS: dict = {}
+
+
+class EstimatedStateErrorPropagator(ErrorPropagator):
+    """Estimated-state feedback (problem_type 'estimated_state'): feedback acts
+    on the EKF estimate, so the error state carries both the estimate
+    dispersion and the estimation error. Builds the MeasurementModel from
+    problem_def alone. REPRS maps uncertainty_repr -> concrete class."""
+    REPRS: dict = {}
+
+    def __init__(self, problem_def: ProblemDefinition):
+        self._meas = MeasurementModel.build(problem_def)
+
+
+class TrueStateCovPropagator(TrueStateErrorPropagator):
     """True-state feedback ErrorPropagator ('true_state').
 
     propagate_cov() is per-arc/per-subarc fori_loop orchestration only -
@@ -199,7 +217,8 @@ class TrueStateCovPropagator(ErrorPropagator):
         # before mapping states to feedback commands.
         n_ctrl = dims.N_arcs * dims.state_dim
         sol_data['P_X'] = P_X
-        sol_data['P_Q'] = K_big @ P_X[:n_ctrl, :n_ctrl] @ K_big.T
+        sol_data['P_Xf'] = P_X[-dims.state_dim:, -dims.state_dim:]   # final state's diagonal block
+        sol_data['P_control_fb'] = K_big @ P_X[:n_ctrl, :n_ctrl] @ K_big.T
         return sol_data
 
     def terminal_constraint_value(self, problem_def: ProblemDefinition, sol_data: dict) -> Array:
@@ -208,14 +227,14 @@ class TrueStateCovPropagator(ErrorPropagator):
         n = dims.state_dim
 
         A_postinsert = sol_data['A_postinsert']
-        P_Xf_full = sol_data['P_X'][-n:, -n:]   # final state's diagonal block
+        P_Xf_full = sol_data['P_Xf']
 
         S_Xf_targ_inv = unc.S_XT_targ_inv @ A_postinsert
         tmp_P_Xf_con_val = S_Xf_targ_inv @ P_Xf_full @ S_Xf_targ_inv.T - jnp.eye(n)
         return jnp.log10(mat_lmax(tmp_P_Xf_con_val) + 1)
 
 
-class TrueStateSqrtCovPropagator(ErrorPropagator):
+class TrueStateSqrtCovPropagator(TrueStateErrorPropagator):
     """Square-root form of true-state feedback covariance propagation."""
 
     @staticmethod
@@ -300,26 +319,111 @@ class TrueStateSqrtCovPropagator(ErrorPropagator):
         # mapping states to feedback commands.
         n_ctrl = dims.N_arcs * n
         sol_data['S_X'] = S_X
-        sol_data['S_Q'] = K_big @ S_X[:n_ctrl, :]
+        sol_data['S_Xf'] = S_X[-n:, :]   # final state's block row
+        sol_data['S_control_fb'] = K_big @ S_X[:n_ctrl, :]
         return sol_data
 
-    def terminal_constraint_value(self, problem_def: ProblemDefinition, sol_data: dict) -> Array:
+    def terminal_constraint_value(self, problem_def: ProblemDefinition, sol_data: dict, a: float = jnp.sqrt(10.0)) -> Array:
         dims = problem_def.dims
         unc = problem_def.uncertainty
         n = dims.state_dim
 
         A_postinsert = sol_data['A_postinsert']
-        S_Xf_full = sol_data['S_X'][-n:, :]   # final state's block row
+        S_Xf_full = sol_data['S_Xf']
 
         S_Xf_targ_inv = unc.S_XT_targ_inv @ A_postinsert
         M = S_Xf_targ_inv @ S_Xf_full
 
         # lam_max(M@M.T - I) + 1 == lam_max(M@M.T) == sigma_max(M)**2
-        sigma_max = jnp.linalg.norm(M, ord=2)
-        return jnp.log(sigma_max)
+        sigma_max = mat_norm2_leak(M)
+        # Hybrid: k(sigma - 1) up to sigma = 10, logarithmic above (C1), k = 1/ln(a)
+        k = 1.0 / jnp.log(a)
+        c_log = 9.0 + 10.0 * jnp.log(sigma_max / 10.0)
+        return k * jnp.where(sigma_max <= 10.0, sigma_max - 1.0, c_log)
 
 
-class EstimatedStateCovPropagator(ErrorPropagator):
+class TrueStatePerArcCovPropagator(TrueStateCovPropagator):
+    """Per-arc true-state covariance ('cov_per_arc'): the recursive form -
+    each arc propagates its own marginal covariance from the arc-initial one
+    (subarc_cov_step), no lifted cross-arc blocks. Terminal constraint and
+    initial state are inherited from the lifted class, so the two forms
+    only differ in how P_Xf / P_control_fb are produced."""
+
+    def propagate_cov(self, problem_def: ProblemDefinition, sol_data: dict) -> dict:
+        dims = problem_def.dims
+        unc = problem_def.uncertainty
+        n, m = dims.state_dim, dims.control_dim
+
+        U_arc_hst = sol_data['U_arc_hst'].reshape(dims.N_arcs, m)
+        P_exe_arc_hst, _ = gates2Gexe_vmap(U_arc_hst, unc.gates)
+        K_arc_hst, Hq_arc_hst = sol_data['K_arc_hst'], sol_data['Hq_arc_hst']
+        A_hst, B_hst = sol_data['A_hst'], sol_data['B_hst']
+
+        def arc_body(i, carry):
+            P0_arc, P_control_arc_hst = carry
+            K_arc = K_arc_hst[i]
+            P_control_arc_hst = P_control_arc_hst.at[i].set(K_arc @ P0_arc @ K_arc.T)
+            P_u_arc = unc.G_stoch + P_exe_arc_hst[i]
+
+            def subarc_body(j, carry2):
+                P_j, tau_j, gam_j = carry2
+                return self.subarc_cov_step(A_hst[i, j], B_hst[i, j], Hq_arc_hst[i], K_arc, P_u_arc,
+                                            P0_arc, P_j, tau_j, gam_j)
+
+            P_end, _, _ = jax.lax.fori_loop(0, dims.N_subarcs, subarc_body, (P0_arc, P0_arc, jnp.zeros((n, m))))
+            return P_end, P_control_arc_hst
+
+        P_Xf, P_control_arc_hst = jax.lax.fori_loop(
+            0, dims.N_arcs, arc_body, (self.init_error_state(problem_def), jnp.zeros((dims.N_arcs, m, m))))
+
+        sol_data['P_Xf'] = P_Xf
+        # Per-arc only (no cross-arc correlation tracked) -> block-diagonal.
+        sol_data['P_control_fb'] = jax.scipy.linalg.block_diag(*P_control_arc_hst)
+        return sol_data
+
+
+class TrueStatePerArcSqrtCovPropagator(TrueStateSqrtCovPropagator):
+    """Per-arc true-state square-root covariance ('cov_sqrt_per_arc'): each
+    arc propagates the augmented sqrt z = [w_arc; x0_arc; x_j]
+    (_augment_arc_initial / subarc_sqrt_step), then QR-compresses the x_j
+    rows back to a square (n, n) factor - the next arc's S0. Terminal
+    constraint and initial state are inherited from the lifted class."""
+
+    def propagate_cov(self, problem_def: ProblemDefinition, sol_data: dict) -> dict:
+        dims = problem_def.dims
+        unc = problem_def.uncertainty
+        n, m = dims.state_dim, dims.control_dim
+
+        U_arc_hst = sol_data['U_arc_hst'].reshape(dims.N_arcs, m)
+        _, S_exe_arc_hst = gates2Gexe_vmap(U_arc_hst, unc.gates)
+        K_arc_hst, Hq_arc_hst = sol_data['K_arc_hst'], sol_data['Hq_arc_hst']
+        A_hst, B_hst = sol_data['A_hst'], sol_data['B_hst']
+        S_stoch = jnp.linalg.cholesky(unc.G_stoch, upper=False)
+
+        def arc_body(i, carry):
+            S0_arc, S_control_arc_hst = carry
+            K_arc = K_arc_hst[i]
+            S_control_arc_hst = S_control_arc_hst.at[i].set(K_arc @ S0_arc)
+            # Square (m, m) noise factor: S_w @ S_w.T == G_stoch + G_exe_arc.
+            S_w_arc = jnp.linalg.qr(jnp.block([[S_stoch, S_exe_arc_hst[i]]]).T, mode='r').T
+            Saug = jax.lax.fori_loop(
+                0, dims.N_subarcs,
+                lambda j, S: self.subarc_sqrt_step(A_hst[i, j], B_hst[i, j], Hq_arc_hst[i], K_arc, S),
+                self._augment_arc_initial(S0_arc, S_w_arc))
+            # x_j rows are wide (n, m+2n) -> compress to the next arc's (n, n) S0.
+            S0_next = jnp.linalg.qr(Saug[m + n:, :].T, mode='r').T
+            return S0_next, S_control_arc_hst
+
+        S_Xf, S_control_arc_hst = jax.lax.fori_loop(
+            0, dims.N_arcs, arc_body, (self.init_error_state(problem_def), jnp.zeros((dims.N_arcs, m, n))))
+
+        sol_data['S_Xf'] = S_Xf
+        # Per-arc only (no cross-arc correlation tracked) -> block-diagonal.
+        sol_data['S_control_fb'] = jax.scipy.linalg.block_diag(*S_control_arc_hst)
+        return sol_data
+
+
+class EstimatedStateCovPropagator(EstimatedStateErrorPropagator):
     """Estimated-state feedback ErrorPropagator ('estimated_state').
 
     Feedback acts on the EKF-estimated state rather than the true state, so
@@ -339,9 +443,6 @@ class EstimatedStateCovPropagator(ErrorPropagator):
     nothing upstream has to thread it in - see the class docstring on
     ErrorPropagator.
     """
-
-    def __init__(self, problem_def: ProblemDefinition):
-        self._meas = MeasurementModel.build(problem_def)
 
     @staticmethod
     def subarc_ekf_step(
@@ -395,8 +496,7 @@ class EstimatedStateCovPropagator(ErrorPropagator):
         p_test = 5 / 6
         val_under = (jnp.linalg.trace(H_j1 @ Ptild_j1m @ H_j1.T)
                      - p_test / (1 - p_test) * jnp.linalg.trace(P_v_j1))
-        # p_apply = smooth_val2val(val_under, a=100, val1=p_test, val2=1.0)
-        p_apply = 1.0
+        p_apply = smooth_val2val(val_under, a=100, val1=p_test, val2=1.0)
 
         C_j1 = Ptild_j1m @ H_j1.T
         W_j1 = (1 / p_apply) * H_j1 @ Ptild_j1m @ H_j1.T + P_v_j1
@@ -476,7 +576,8 @@ class EstimatedStateCovPropagator(ErrorPropagator):
         )
 
         sol_data['Paug_hst'] = Paug_hst
-        sol_data['P_control_arc_hst'] = P_control_arc_hst
+        # Per-arc only (no cross-arc correlation tracked) -> block-diagonal.
+        sol_data['P_control_fb'] = jax.scipy.linalg.block_diag(*P_control_arc_hst)
         sol_data['L_arc_hst'] = L_arc_hst   # Kalman gains, for MC-trial EKF reuse
         sol_data['H_hst'] = H_hst
         sol_data['P_v_hst'] = P_v_hst
@@ -501,7 +602,7 @@ class EstimatedStateCovPropagator(ErrorPropagator):
         return jnp.log10(mat_lmax(tmp_P_Xf_con_val) + 1)
 
 
-class EstimatedStateSqrtCovPropagator(ErrorPropagator):
+class EstimatedStateSqrtCovPropagator(EstimatedStateErrorPropagator):
     """Square-root form of estimated-state feedback covariance propagation.
 
     Extends TrueStateSqrtCovPropagator's approach: augmented vector
@@ -528,9 +629,6 @@ class EstimatedStateSqrtCovPropagator(ErrorPropagator):
     arc-initial state's "own-generator" gap in _augment_arc_initial land
     on a clean, literal (n, n) zero block instead of an arbitrary pad.
     """
-
-    def __init__(self, problem_def: ProblemDefinition):
-        self._meas = MeasurementModel.build(problem_def)
 
     @staticmethod
     def subarc_sqrt_step(
@@ -697,10 +795,11 @@ class EstimatedStateSqrtCovPropagator(ErrorPropagator):
         # Per-arc sqrt factor of the feedback command's covariance, from the
         # xhat_0 row (feedback acts on the estimate):
         # S_control @ S_control.T == K_arc @ Phat0_arc @ K_arc.T.
-        sol_data['S_control_arc_hst'] = K_arc_hst @ Saug_hst[:, 0, m:m + n, :]
+        # Per-arc only (no cross-arc correlation tracked) -> block-diagonal.
+        sol_data['S_control_fb'] = jax.scipy.linalg.block_diag(*(K_arc_hst @ Saug_hst[:, 0, m:m + n, :]))
         return sol_data
 
-    def terminal_constraint_value(self, problem_def: ProblemDefinition, sol_data: dict) -> Array:
+    def terminal_constraint_value(self, problem_def: ProblemDefinition, sol_data: dict, a: float = jnp.sqrt(10.0)) -> Array:
         unc = problem_def.uncertainty
 
         A_postinsert = sol_data['A_postinsert']
@@ -709,6 +808,30 @@ class EstimatedStateSqrtCovPropagator(ErrorPropagator):
         S_Xf_targ_inv = unc.S_XT_targ_inv @ A_postinsert
         M = S_Xf_targ_inv @ S_Xf_full
 
-        sigma_max = jnp.linalg.norm(M, ord=2)
-        return jnp.log(sigma_max)
+        sigma_max = mat_norm2_leak(M)
+        # Hybrid: k(sigma - 1) up to sigma = 10, logarithmic above (C1), k = 1/ln(a)
+        k = 1.0 / jnp.log(a)
+        c_log = 9.0 + 10.0 * jnp.log(sigma_max / 10.0)
+        return k * jnp.where(sigma_max <= 10.0, sigma_max - 1.0, c_log)
 
+
+# uncertainty_repr -> concrete class, per feedback family; problem_type -> family.
+TrueStateErrorPropagator.REPRS = {'cov': TrueStateCovPropagator, 'cov_sqrt': TrueStateSqrtCovPropagator,
+                                  'cov_per_arc': TrueStatePerArcCovPropagator,
+                                  'cov_sqrt_per_arc': TrueStatePerArcSqrtCovPropagator}
+EstimatedStateErrorPropagator.REPRS = {'cov': EstimatedStateCovPropagator, 'cov_sqrt': EstimatedStateSqrtCovPropagator}
+ERROR_PROPAGATORS = {'true_state': TrueStateErrorPropagator, 'estimated_state': EstimatedStateErrorPropagator}
+
+
+def build_error_propagator(problem_def: ProblemDefinition) -> ErrorPropagator:
+    """The concrete ErrorPropagator for problem_def's problem_type + uncertainty_repr."""
+    tg = problem_def.toggles
+    family = ERROR_PROPAGATORS.get(tg.problem_type.lower())
+    if family is None:
+        raise ValueError(f"problem_type={tg.problem_type!r} has no error propagator - "
+                         f"expected one of {list(ERROR_PROPAGATORS)}.")
+    cls = family.REPRS.get(tg.uncertainty_repr.lower())
+    if cls is None:
+        raise ValueError(f"uncertainty_repr={tg.uncertainty_repr!r} isn't implemented for {tg.problem_type!r} - "
+                         f"expected one of {list(family.REPRS)}.")
+    return cls(problem_def)

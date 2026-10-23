@@ -23,9 +23,9 @@ reads that derived key and never needs to know which representation
 produced it.
 
 ErrorPropagator is deliberately decoupled from this: it just stashes the
-per-arc feedback-command dispersion in whichever form is natural for it -
-P_control_arc_hst (full covariance) or S_control_arc_hst (sqrt factor, with
-S @ S.T == P) - and the bound methods below consume whichever is present.
+whole-trajectory feedback-command dispersion in whichever form is natural for
+it - P_control_fb (covariance) or S_control_fb (sqrt factor, with
+S @ S.T == P), row block i = arc i - and the bound methods below consume it.
 Nothing in the propagator hierarchy knows about control representation or
 quantile levels, and nothing here needs an ErrorPropagator instance.
 """
@@ -38,19 +38,18 @@ from src.problem.data_structures import OptimizationVariable
 from src.problem.problem_definition import ProblemDefinition
 from src.utils.math_utils import (
     U_cart_to_U_reg_vmap, U_reg_to_U_cart, U_reg_to_U_cart_vmap,
-    chi2_inv_cdf, chi2_inv_cdf_vmap, mat_lmax_vmap,
-    patnaik_rho_nu_from_cov, patnaik_rho_nu_from_cov_vmap,
+    chi2_inv_cdf_vmap, mat_lmax_vmap, mat_norm2_leak, patnaik_rho_nu_from_cov_vmap,
 )
 
 
 def _arc_blocks(problem_def: ProblemDefinition, M: Array) -> Array:
     """Per-arc (m, ...) row blocks of a trajectory-wide control matrix.
 
-    The lifted true-state propagators hand back whole-trajectory objects -
-    P_Q (N_arcs*m square, with cross-arc blocks) or S_Q (N_arcs*m rows) -
-    whose per-arc content lives in row block i. For P_Q the diagonal block
-    (i, i) is that arc's own covariance; for S_Q row block i is its sqrt
-    factor. Both are what the per-arc control-norm constraint wants."""
+    Every stochastic propagator hands back a whole-trajectory object -
+    P_control_fb (N_arcs*m square) or S_control_fb (N_arcs*m rows) - whose
+    per-arc content lives in row block i. For P the diagonal block (i, i) is
+    that arc's own covariance; for S row block i is its sqrt factor. Both are
+    what the per-arc control-norm constraint wants."""
     dims = problem_def.dims
     m, N = dims.control_dim, dims.N_arcs
     rows = M.reshape(N, m, M.shape[-1])
@@ -164,14 +163,9 @@ class CartesianControl(ControlRepresentation):
         feedback-command magnitude. Taken as sigma_max straight off a sqrt
         factor when the propagator supplied one (no squaring of the
         condition number), else from the covariance."""
-        if 'S_Q' in sol_data:
-            S_blocks = _arc_blocks(problem_def, sol_data['S_Q'])
-            return jax.vmap(lambda S: jnp.linalg.norm(S, ord=2))(S_blocks)
-        if 'P_Q' in sol_data:
-            return jnp.sqrt(mat_lmax_vmap(_arc_blocks(problem_def, sol_data['P_Q'])))
-        if 'S_control_arc_hst' in sol_data:
-            return jax.vmap(lambda S: jnp.linalg.norm(S, ord=2))(sol_data['S_control_arc_hst'])
-        return jnp.sqrt(mat_lmax_vmap(sol_data['P_control_arc_hst']))
+        if 'S_control_fb' in sol_data:
+            return jax.vmap(mat_norm2_leak)(_arc_blocks(problem_def, sol_data['S_control_fb']))
+        return jnp.sqrt(mat_lmax_vmap(_arc_blocks(problem_def, sol_data['P_control_fb'])))
 
     def stochastic_objective(self, problem_def: ProblemDefinition, sol_data: dict,
                              weights: Array) -> float:
@@ -190,19 +184,24 @@ class CartesianControl(ControlRepresentation):
 
 
 class RegularizedControl(ControlRepresentation):
-    """Regularized-thrust optimization ('regularized'). The nominal command
+    """Regularized-thrust optimization ('regularized').
+
+    STATUS: works for deterministic problems. For stochastic problems it runs
+    but is UNVERIFIED - current research, treat results with care.
+
+    The nominal command
     and stochastic TCM dispersion do NOT combine additively here - the
     physical quantity of interest (||U_cart||) is the quadratic form q^T q of
     the total (non-central) regularized command, so mean and dispersion are
     combined via the Patnaik/scaled-chi-squared quantile fit (see
     math_utils.patnaik_rho_nu_from_cov), not added after the fact.
 
-    Both the constraint and the objective are per-arc quantiles today, the
-    objective simply weighted and summed. (The objective still returns a
-    scalar and takes its weights as an argument so that a joint,
-    all-arcs-at-once quantile - which needs the weights folded in before the
-    Patnaik fit rather than applied after - can drop in without touching
-    callers.)
+    Both the constraint and the objective are per-arc quantiles, the
+    objective simply weighted and summed - the same formulation for every
+    error propagator, lifted or not. (The objective returns a scalar and
+    takes its weights as an argument so a joint, all-arcs-at-once quantile
+    using the lifted propagators' cross-arc blocks of P_control_fb can drop
+    in later without touching callers.)
 
     Works from either dispersion form the propagators supply - the Patnaik
     fit needs tr(P), tr(P^2) and q^T P q, all of which come from the compact
@@ -250,29 +249,10 @@ class RegularizedControl(ControlRepresentation):
         the propagator supplied. Patnaik needs tr(P), tr(P^2) and q^T P q,
         all of which come from the compact P, so a sqrt factor is squared up
         here - cheap and no conditioning penalty at control dimension."""
-        if 'S_Q' in sol_data:
-            S = _arc_blocks(problem_def, sol_data['S_Q'])
+        if 'S_control_fb' in sol_data:
+            S = _arc_blocks(problem_def, sol_data['S_control_fb'])
             return jnp.einsum('aij,akj->aik', S, S)
-        if 'P_Q' in sol_data:
-            return _arc_blocks(problem_def, sol_data['P_Q'])
-        if 'S_control_arc_hst' in sol_data:
-            S = sol_data['S_control_arc_hst']
-            return jnp.einsum('aij,akj->aik', S, S)
-        return sol_data['P_control_arc_hst']
-
-    @staticmethod
-    def _control_cov_full(sol_data: dict) -> Array | None:
-        """Whole-trajectory (N_arcs*m) control covariance INCLUDING cross-arc
-        blocks, or None when the propagator only produced per-arc blocks.
-
-        Presence is the signal that a joint, all-arcs-at-once quantile is
-        legitimate: only the lifted true-state propagators carry the
-        cross-correlations that a joint fit needs. The estimated-state
-        propagators don't, so they fall back to the per-arc sum."""
-        if 'S_Q' in sol_data:
-            S = sol_data['S_Q']
-            return S @ S.T
-        return sol_data.get('P_Q')
+        return _arc_blocks(problem_def, sol_data['P_control_fb'])
 
     def _quantile_term(self, problem_def: ProblemDefinition, sol_data: dict, p: float) -> Array:
         """Per-arc p-quantile of the total command's quadratic form."""
@@ -284,29 +264,9 @@ class RegularizedControl(ControlRepresentation):
 
     def stochastic_objective(self, problem_def: ProblemDefinition, sol_data: dict,
                              weights: Array) -> float:
-        """dV_99 as ONE joint quantile over the whole trajectory when the
-        propagator supplied cross-arc correlations, else the (conservative)
-        weighted sum of per-arc quantiles.
-
-        dV = sum_i w_i q_i^T q_i, so stack the weight-scaled commands
-        p_i = sqrt(w_i) q_i: p^T p is exactly that sum, and
-        p ~ N(sqrt(w_i) q_bar_i, D P_Q D) with D = diag(sqrt(w_i)) kron I_m.
-        Patnaik applies to the augmented vector unchanged - it never assumed
-        a dimension. Summing per-arc quantiles instead would add worst cases
-        that cannot co-occur, an over-bound growing like N_arcs rather than
-        sqrt(N_arcs)."""
-        dims = problem_def.dims
-        P_full = self._control_cov_full(sol_data)
-        if P_full is None:
-            return self._quantile_term(problem_def, sol_data, p=0.99) @ weights
-
-        q_bar_hst = sol_data['control_arc_hst'].reshape(dims.N_arcs, dims.control_dim)
-        d = jnp.repeat(jnp.sqrt(weights), dims.control_dim)     # diag of D
-        q_aug = (jnp.sqrt(weights)[:, None] * q_bar_hst).flatten()
-        P_aug = d[:, None] * P_full * d[None, :]
-
-        rho, nu = patnaik_rho_nu_from_cov(q_aug, P_aug)
-        return rho * chi2_inv_cdf(nu, 0.99)
+        """dV_99 as the weighted sum of per-arc 99% quantiles (a conservative
+        bound - per-arc worst cases are added as if they co-occur)."""
+        return self._quantile_term(problem_def, sol_data, p=0.99) @ weights
 
     def stochastic_constraint_term(self, problem_def: ProblemDefinition, sol_data: dict) -> Array:
         return self._quantile_term(problem_def, sol_data, p=0.999)

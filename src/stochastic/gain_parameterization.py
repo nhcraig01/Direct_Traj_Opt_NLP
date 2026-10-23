@@ -73,7 +73,7 @@ class LQRArcGains(GainParameterization):
             P_trg_rr_inv = P_targ_inv[:3, :3]
             P_trg_vv_inv = P_targ_inv[3:6, 3:6]
             weights = jax.scipy.linalg.block_diag(xi_k[0] * P_trg_rr_inv, xi_k[1] * P_trg_vv_inv)
-            K_k = -jnp.linalg.inv(jnp.eye(3) + B_k[:6, :].T @ weights @ B_k[:6, :]) @ B_k[:6, :].T @ weights @ A_k[:6, :6]
+            K_k = -jnp.linalg.solve(jnp.eye(3) + B_k[:6, :].T @ weights @ B_k[:6, :], B_k[:6, :].T @ weights @ A_k[:6, :6])
             return jnp.hstack([K_k, jnp.zeros((3, 1))])
 
         xi2K_vmap = jax.vmap(xi2K, in_axes=(0, 0, 0, 0))

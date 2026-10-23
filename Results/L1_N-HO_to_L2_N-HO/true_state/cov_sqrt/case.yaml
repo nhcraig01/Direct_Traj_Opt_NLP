@@ -1,0 +1,11 @@
+scenario: L1_N-HO_to_L2_N-HO
+problem_type: true_state
+uncertainty_repr: cov_sqrt
+control_representation: cartesian
+measurements:
+- range
+- range-rate
+- angles
+gain_param_type: arc_lqr
+adaptive_mesh_type: fixed
+integrator: heyoka

@@ -1,15 +1,11 @@
 scenario: L1_N-HO_to_L2_N-HO
 problem_type: deterministic
-feedback_control_type: true_state
+control_representation: cartesian
+feedback_control_type: true_state_sqrt
 measurements:
 - range
 - range-rate
 - angles
 gain_param_type: fulltraj_lqr
 adaptive_mesh_type: fixed
-alpha_rng:
-- 0.0
-- 0.0
-beta_rng:
-- 0.0
-- 0.0
+integrator: heyoka

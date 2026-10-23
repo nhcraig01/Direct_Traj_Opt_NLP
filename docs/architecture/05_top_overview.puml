@@ -50,7 +50,7 @@ note right of TrajectoryOptimizationProblem
   variables U_arc_hst/X0/Xf, alpha/beta with
   bounds from problem_def.boundary_conditions
   .alpha_min/max/beta_min/max - themselves set
-  via toggles.alpha_rng/beta_rng, see
+  from the scenario config, see
   02_problem_definition.puml - plus
   t_node_bound if adaptive_mesh, etc.) -
   mirrors today's dir_traj_opt.py

@@ -22,26 +22,21 @@ if _REPO_ROOT not in sys.path:
 os.chdir(_REPO_ROOT)
 
 from src.postprocess.plotting import plot_case
+from src.problem.case_manifest import case_dir as build_case_dir
+from src.problem.problem_definition import Toggles
 
 
 if __name__ == "__main__":
 
-    # Case selection (same names/values as dir_traj_opt.py) --------------------
-    # Scenario Folder Names:
-    #   L2_S-NRHO_to_L2_N-NRHO / L1_N-HO_to_L2_N-HO / L1_Lyap_to_L2_Lyap
-    #   L2_S-HO_to_L1_Lyap / L2_S-HO_to_L4_N-Axial / Sandbox
-    folder_name = "L2_S-NRHO_to_L2_N-NRHO"
+    # ===== Problem: locates Results/<scenario>/<case>/ (same names as dir_traj_opt.py)
+    # Scenario:  L2_S-NRHO_to_L2_N-NRHO | L1_N-HO_to_L2_N-HO | L1_Lyap_to_L2_Lyap |
+    #            L2_S-HO_to_L1_Lyap | L2_S-HO_to_L4_N-Axial | Sandbox
+    Scenario = "L2_S-NRHO_to_L2_N-NRHO"
+    Problem_Type = "true_state"                    # deterministic | true_state | estimated_state
+    Uncertainty_Repr = "cov"                       # cov | cov_sqrt | cov_per_arc | cov_sqrt_per_arc
+    Measurements = ("range", "range-rate", "angles")   # estimated_state only
 
-    # Problem Types:  deterministic | stochastic_gauss_zoh
-    Problem_Type = "stochastic_gauss_zoh"
-
-    # Feedback Controller Types (stochastic only):
-    #   true_state | true_state_sqrt | estimated_state | estimated_state_sqrt
-    Feedback_Control_Type = "true_state"
-
-    # Measurement Types (estimated_state / estimated_state_sqrt only):  range | range-rate | angles
-    Measurements = ("range", "range-rate", "angles")
-
+    # ===== Display ==============================================================
     # Plot theme:  light | dark
     Theme = "light"
 
@@ -50,14 +45,8 @@ if __name__ == "__main__":
     Show = True
     # -------------------------------------------------------------------------
 
-    # Case directory - Results/<scenario>/<case>/, same case derivation as
-    # dir_traj_opt.py.
-    file_name = Problem_Type
-    if Problem_Type.lower() == 'stochastic_gauss_zoh':
-        file_name += "_" + Feedback_Control_Type
-        if Feedback_Control_Type.lower() in ('estimated_state', 'estimated_state_sqrt'):
-            file_name += "_" + "_".join(Measurements)
-    case_dir = f"Results/{folder_name}/{file_name}/"
+    case_dir = build_case_dir(Scenario, Toggles(problem_type=Problem_Type, uncertainty_repr=Uncertainty_Repr,
+                                                   measurements=Measurements))
 
     print(f"Plotting case: {case_dir}")
     plot_case(case_dir, theme=Theme, save=True, show=Show)

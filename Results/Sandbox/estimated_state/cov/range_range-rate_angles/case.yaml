@@ -1,0 +1,11 @@
+scenario: Sandbox
+problem_type: estimated_state
+uncertainty_repr: cov
+control_representation: cartesian
+measurements:
+- range
+- range-rate
+- angles
+gain_param_type: fulltraj_lqr
+adaptive_mesh_type: fixed
+integrator: diffrax

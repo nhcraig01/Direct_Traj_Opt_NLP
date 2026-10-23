@@ -16,11 +16,11 @@ def _rule():
 def banner(scenario: str, toggles, extra: list[tuple[str, str]]):
     """Scenario, problem type (with feedback type and, for estimated state, the
     measurements) and whatever `extra` (key, value) lines the caller adds."""
-    if toggles.problem_type.lower() == 'deterministic':
+    if not toggles.stochastic:
         problem = 'deterministic'
     else:
-        problem = f"stochastic | {toggles.feedback_control_type} feedback"
-        if toggles.feedback_control_type.lower().startswith('estimated'):
+        problem = f"stochastic | {toggles.problem_type} feedback, {toggles.uncertainty_repr}"
+        if toggles.problem_type.lower() == 'estimated_state':
             problem += f" ({', '.join(toggles.measurements)})"
     _rule()
     for key, value in [('scenario', scenario), ('problem', problem), *extra]:

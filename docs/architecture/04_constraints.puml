@@ -54,10 +54,10 @@ note right of BoundaryConstraint
   optimization variables by TOP.variables(),
   with bounds from problem_def
   .boundary_conditions.alpha_min/max
-  (beta_min/max) - themselves set via
-  toggles.alpha_rng/beta_rng
+  (beta_min/max) - themselves read from the
+  scenario config's boundary_conditions.alpha/beta
   (02_problem_definition.puml). A "fixed"
-  boundary is just alpha_rng = (a, a)
+  boundary is just min == max
   (degenerate bounds) - no separate constraint
   class is needed for it.
 end note

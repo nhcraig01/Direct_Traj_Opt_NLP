@@ -119,17 +119,23 @@ class CollisionAvoidance:
 class Toggles:
     """Problem-type switches that drive which classes build_problem() constructs
     and which branches TOP.variables()/objective()/evaluate() take."""
-    problem_type: str = "deterministic"       # "deterministic" | "stochastic_gauss_zoh"
+    # Problem - what is solved (sets the Results/<scenario>/<case>/ path)
+    problem_type: str = "deterministic"       # "deterministic" | "true_state" | "estimated_state" (feedback type implies stochastic)
+    uncertainty_repr: str = "cov"             # stochastic only - true_state: "cov" | "cov_sqrt" | "cov_per_arc" | "cov_sqrt_per_arc"; estimated_state: "cov" | "cov_sqrt"
+    measurements: tuple = ()                   # estimated_state only, e.g. ("range", "range-rate", "angles")
+    # Formulation - how the same problem is posed (recorded in case.yaml)
     control_representation: str = "cartesian"  # "cartesian" | "regularized"
-    feedback_control_type: str = "true_state"  # "true_state" | "true_state_sqrt" | "estimated_state" | "estimated_state_sqrt"
-    measurements: tuple = ()                   # e.g. ("range", "range-rate", "angles")
-    gain_param_type: str = "fulltraj_lqr"      # "arc_lqr" | "fulltraj_lqr"
+    gain_param_type: str = "fulltraj_lqr"      # stochastic only - "arc_lqr" | "fulltraj_lqr"
     adaptive_mesh_type: str = "fixed"          # "fixed" | "adaptive_fixedtof"
+    # Numerics
     integrator: str = "diffrax"                # "diffrax" | "heyoka" (src/dynamics/heyoka_propagator.py)
-    alpha_rng: tuple = (0.0, 1.0)              # (min, max) bounds on the alpha phasing variable; (a, a) pins it
-    beta_rng: tuple = (0.0, 1.0)               # (min, max) bounds on the beta phasing variable; (b, b) pins it
+    # Derived from the scenario config by build_problem_def(), not user-set
     det_col_avoid: bool = False
     stat_col_avoid: bool = False
+
+    @property
+    def stochastic(self) -> bool:
+        return self.problem_type.lower() != 'deterministic'
 
 
 @dataclass(frozen=True)
@@ -163,9 +169,9 @@ def build_problem_def(config: dict, toggles: Toggles) -> ProblemDefinition:
     """Build a ProblemDefinition from a loaded config.yaml dict and a seed Toggles.
 
     `toggles` carries the problem-type switches that are NOT part of config.yaml
-    (problem_type, feedback_control_type, measurements, gain_param_type,
-    adaptive_mesh_type - today's Problem_Type/Feedback_Control_Type/Measurements/
-    Gain_Parametrization_Type/Adaptive_Mesh_Type in dir_traj_opt.py). The
+    (problem_type, uncertainty_repr, measurements, gain_param_type,
+    adaptive_mesh_type - today's Problem_Type/Uncertainty_Repr/Measurements/
+    Gain_Param_Type/Adaptive_Mesh_Type in dir_traj_opt.py). The
     config-derived switches (det_col_avoid, stat_col_avoid) are folded in
     here to produce the final Toggles stored on the returned
     ProblemDefinition.
@@ -212,11 +218,12 @@ def build_problem_def(config: dict, toggles: Toggles) -> ProblemDefinition:
     Orbf_t_hst = jnp.array(Familyf['t_hst'][final_orbit_cfg['Orb_ID'], :])
 
     # alpha/beta are always optimization variables that index into the
-    # orbit-family interpolants below; their bounds come from
-    # toggles.alpha_rng/beta_rng - "fixed" phasing is just the degenerate
-    # case where alpha_rng = (a, a) (and/or beta_rng = (b, b)) pins the value.
-    alpha_min, alpha_max = toggles.alpha_rng
-    beta_min, beta_max = toggles.beta_rng
+    # orbit-family interpolants below; their bounds come from the scenario
+    # config - "fixed" phasing is just the degenerate case min == max.
+    alpha_min = config['boundary_conditions']['alpha']['min']
+    alpha_max = config['boundary_conditions']['alpha']['max']
+    beta_min = config['boundary_conditions']['beta']['min']
+    beta_max = config['boundary_conditions']['beta']['max']
 
     Orb0_coefs = dfx.backward_hermite_coefficients(Orb0_t_hst / jnp.max(Orb0_t_hst), Orb0_X_hst)
     Orbf_coefs = dfx.backward_hermite_coefficients(Orbf_t_hst / jnp.max(Orbf_t_hst), Orbf_X_hst)
@@ -293,7 +300,7 @@ def build_problem_def(config: dict, toggles: Toggles) -> ProblemDefinition:
     _MEAS_DIMS = {'position': 3, 'pos': 3, 'range': 1, 'rng': 1,
                   'range-rate': 1, 'rng-rate': 1, 'rate': 1, 'angles': 2, 'ang': 2}
     meas_dim = 0
-    if toggles.feedback_control_type.lower() in ('estimated_state', 'estimated_state_sqrt'):
+    if toggles.problem_type.lower() == 'estimated_state':
         meas_dim = sum(_MEAS_DIMS[m.lower()] for m in toggles.measurements)
 
     # Collision avoidance

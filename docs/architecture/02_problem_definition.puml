@@ -99,8 +99,6 @@ class Toggles {
   +measurements : tuple
   +gain_param_type : str
   +adaptive_mesh_type : str
-  +alpha_rng : (float, float)
-  +beta_rng : (float, float)
   +det_col_avoid : bool
   +stat_col_avoid : bool
 }
@@ -143,10 +141,10 @@ note right of ProblemDefinition
   build_problem(), but problem_def itself stays
   pure data.
 
-  Toggles.alpha_rng/beta_rng directly set
-  boundary_conditions.alpha_min/max/beta_min/max
-  in build_problem_def() - a "fixed" phasing is
-  just alpha_rng = (a, a) (see
+  The config's boundary_conditions.alpha/beta
+  min/max set boundary_conditions.alpha_min/max/
+  beta_min/max in build_problem_def() - a "fixed"
+  phasing is just min == max (see
   04_constraints.puml / BoundaryConstraint).
 end note
 

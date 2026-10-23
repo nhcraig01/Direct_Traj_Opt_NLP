@@ -34,3 +34,11 @@ desktop.ini
 # Claude Code - personal/local, not meant to be shared
 .claude/settings.local.json
 .claude/worktrees/
+
+# studies/<study>/ - side-by-side comparisons outside the main solver. Only the
+# scripts (and any notes) are tracked; results, run folders, archives and
+# figures are regenerable and can be large.
+studies/**
+!studies/**/
+!studies/**/*.py
+!studies/**/*.md

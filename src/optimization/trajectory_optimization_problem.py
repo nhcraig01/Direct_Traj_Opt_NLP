@@ -21,10 +21,7 @@ from src.dynamics.equations_of_motion import CR3BPDynamics
 from src.dynamics.propagator import Propagator, StatePropagator, StateSensitivityPropagator
 from src.problem.data_structures import OptimizationVariable
 from src.problem.problem_definition import ProblemDefinition
-from src.stochastic.error_propagator import (
-    EstimatedStateCovPropagator, EstimatedStateSqrtCovPropagator,
-    TrueStateCovPropagator, TrueStateSqrtCovPropagator,
-)
+from src.stochastic.error_propagator import build_error_propagator
 from src.stochastic.gain_parameterization import LQRArcGains, LQRFullTrajGains
 from src.utils.console import EvalTable
 from src.utils.io import process_sparsity
@@ -137,7 +134,7 @@ class DeterministicTOP(TrajectoryOptimizationProblem):
     at construction time via self._control_repr - the rest of the pipeline
     (variables/objective/evaluate) stays branch-free regardless of which one
     is active, same pattern StochasticTOP already uses for
-    gain_param_type/feedback_control_type.
+    gain_param_type/problem_type + uncertainty_repr.
 
     The control variable is always 'control_arc_hst' whatever the
     representation; evaluate() converts it once, up front, into the derived
@@ -273,24 +270,9 @@ class StochasticTOP(TrajectoryOptimizationProblem):
         else:
             raise ValueError(f"Unknown gain_param_type: {gain_param_type!r}")
 
-        # Uniform __init__(problem_def) across every ErrorPropagator lets this
-        # be a single dict lookup with no per-type argument plumbing - each
-        # propagator builds whatever it needs (e.g. estimated_state's
-        # MeasurementModel) from problem_def internally.
-        feedback_control_type = problem_def.toggles.feedback_control_type.lower()
-        error_propagator_cls = {
-            'true_state': TrueStateCovPropagator,
-            'true_state_sqrt': TrueStateSqrtCovPropagator,
-            'estimated_state': EstimatedStateCovPropagator,
-            'estimated_state_sqrt': EstimatedStateSqrtCovPropagator,
-        }.get(feedback_control_type)
-        if error_propagator_cls is None:
-            raise NotImplementedError(
-                f"feedback_control_type={feedback_control_type!r} isn't implemented - "
-                f"expected one of 'true_state', 'true_state_sqrt', 'estimated_state', "
-                f"'estimated_state_sqrt'."
-            )
-        self._error_propagator = error_propagator_cls(problem_def)
+        # problem_type picks the feedback family, uncertainty_repr the class
+        # within it (error_propagator.build_error_propagator).
+        self._error_propagator = build_error_propagator(problem_def)
 
         constraints_list = [
             BoundaryConstraint(problem_def, "initial"),

@@ -1,0 +1,11 @@
+scenario: L1_Lyap_to_L2_Lyap
+problem_type: true_state
+uncertainty_repr: cov
+control_representation: cartesian
+measurements:
+- range
+- range-rate
+- angles
+gain_param_type: fulltraj_lqr
+adaptive_mesh_type: fixed
+integrator: diffrax

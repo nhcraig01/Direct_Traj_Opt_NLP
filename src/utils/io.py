@@ -268,9 +268,10 @@ def save_results(case_dir, data, problem_def, solve_stats=True):
         meta = f.create_group('meta')
         meta.attrs['name'] = data['Name']
         meta.attrs['scenario'] = problem_def.name
-        meta.attrs['feedback_type'] = tg.feedback_control_type
+        meta.attrs['feedback_type'] = tg.problem_type          # true_state | estimated_state (| deterministic)
+        meta.attrs['uncertainty_repr'] = tg.uncertainty_repr
         meta.attrs['measurements'] = '_'.join(tg.measurements)
-        meta.attrs['stochastic'] = int(tg.problem_type.lower() == 'stochastic_gauss_zoh')
+        meta.attrs['stochastic'] = int(tg.stochastic)
         meta.attrs['N_arcs'] = problem_def.dims.N_arcs
         meta.attrs['N_subarcs'] = problem_def.dims.N_subarcs
         meta.attrs['N_save'] = problem_def.dims.N_save

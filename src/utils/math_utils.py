@@ -44,6 +44,14 @@ def mat_lmax(A):
 mat_lmax_vmap = jax.vmap(mat_lmax, in_axes=(0,))
 
 
+def mat_norm2_leak(S, eps=1e-6):
+    """Largest singular value of a sqrt factor S (P = S @ S.T) with the
+    stochastic mass leak """
+    m = S.shape[0]
+    L = eps * jnp.diag(jnp.sqrt(jnp.linspace(1., 2., m)))
+    return jnp.linalg.norm(jnp.concatenate([S, L], axis=1), ord=2)
+
+
 # --------------------------------------------------------------------------- #
 # Smoothing
 # --------------------------------------------------------------------------- #

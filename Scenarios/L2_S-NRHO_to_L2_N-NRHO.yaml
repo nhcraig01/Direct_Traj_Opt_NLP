@@ -24,7 +24,6 @@ boundary_conditions:
     family_path: 'data/EarthMoon_System/L2_N_Halo.h5'
     Orb_ID: 323
     Start_Idx: 0
-  type: "free"
   alpha:
     min: 0.0
     max: 0.1
