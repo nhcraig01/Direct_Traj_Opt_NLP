@@ -6,8 +6,11 @@ Ported from the legacy Lib/utilities.py I/O helpers so src/ no longer depends on
 Lib. The results-data schema and its save/load land here alongside these.
 """
 
+import glob
+import hashlib
 import os
 import re
+import warnings
 
 import h5py
 import numpy as np
@@ -28,6 +31,29 @@ def yaml_load(filename):
 def yaml_save(config, filename):
     with open(filename, 'w') as file:
         yaml.safe_dump(config, file)
+
+
+def check_pool_hash(pool_dir, config, strict=True):
+    """Failsafe that a deterministic solution pool matches the scenario config.
+
+    Hashes the parsed config (canonically re-dumped, so comment/whitespace
+    edits don't count) against pool_dir/scenario.sha1, writing it if missing.
+    A mismatch raises (strict) or warns."""
+    digest = hashlib.sha1(yaml.safe_dump(config, sort_keys=True).encode()).hexdigest()
+    path = os.path.join(pool_dir, 'scenario.sha1')
+    if not os.path.exists(path):
+        if strict:
+            os.makedirs(pool_dir, exist_ok=True)
+            with open(path, 'w') as f:
+                f.write(digest + '\n')
+        return
+    with open(path) as f:
+        stored = f.read().strip()
+    if stored != digest:
+        msg = f"{pool_dir} was built for a different version of this scenario's yaml"
+        if strict:
+            raise ValueError(msg + " - archive/clear the pool before adding to it")
+        warnings.warn(msg)
 
 
 # --------------------------------------------------------------------------- #
@@ -89,13 +115,15 @@ _SNOPT_STAT_LABELS = {
     'Time for objective function': ('objective_func_time_s', float),
 }
 
-# Per-major-iteration series pySNOPT records into its history file. These are
-# the raw numbers SNOPT hands the wrapper at each major - the same quantities
-# its printed iteration table shows, but as floats rather than fixed-width
-# text, so there is no column-slicing or parenthesised-value parsing to get
-# wrong. See pySNOPT._snstop's iterDict.
-_SNOPT_ITER_KEYS = ('nMajor', 'nMinor', 'step', 'feasibility', 'optimality',
-                    'merit', 'condZHZ', 'penalty')
+# Per-major-iteration series, one per column of SNOPT_print.out's major
+# iteration table (header label -> data.h5 name), plus feasible_met /
+# optimal_met (SNOPT parenthesises a value within tolerance) and the trailing
+# flags text. Columns absent from a solve's table stay NaN.
+_SNOPT_ITER_COLUMNS = {'Itns': 'nItns', 'Major': 'nMajor', 'Minors': 'nMinor', 'Step': 'step',
+                       'nCon': 'nCon', 'Feasible': 'feasibility', 'Optimal': 'optimality',
+                       'MeritFunction': 'merit', 'L+U': 'LU', 'BSwap': 'BSwap', 'nS': 'nS',
+                       'condZHZ': 'condZHZ', 'Penalty': 'penalty'}
+_SNOPT_ITER_KEYS = (*_SNOPT_ITER_COLUMNS.values(), 'feasible_met', 'optimal_met')
 
 
 def parse_snopt_stats(path='SNOPT_summary.out') -> dict:
@@ -126,64 +154,89 @@ def parse_snopt_stats(path='SNOPT_summary.out') -> dict:
 
 
 SOLVE_LOG_NAMES = {'print': 'SNOPT_print.out',
-                   'summary': 'SNOPT_summary.out',
-                   'history': 'solve_hist.hst'}
+                   'summary': 'SNOPT_summary.out'}
 
 
-def parse_solve_stats(case_dir) -> dict:
-    """Solver diagnostics for a case, as a {iterations, summary} dict ready to
-    drop into data.h5.
+def parse_snopt_iterations(path='SNOPT_print.out') -> dict:
+    """Every column of SNOPT_print.out's major-iteration table, one array per
+    _SNOPT_ITER_COLUMNS entry, plus feasible_met/optimal_met and flags.
 
-    `iterations` holds the per-major-iteration series (feasibility, optimality,
-    merit, ...) read from pyoptsparse's own history file - dir_traj_opt.py
-    points SNOPT's print/summary/history outputs at the case directory so they
-    travel with the solution rather than being left in the repo root.
+    The table is fixed-width with blank cells (no Step at major 0, BSwap only
+    on a swap, ...), so rows are sliced at the header's column ends rather
+    than split on whitespace. Values are right-aligned to their label; a
+    parenthesised (within-tolerance) value spills one character past it,
+    hence each slice runs to end + 1. The header repeats every so often, so
+    each block is sliced with its own header."""
+    cols, rows = None, []
+    with open(path) as f:
+        for line in f:
+            if line.lstrip().startswith('Itns Major Minors'):
+                cols = [(m.group(), m.end()) for m in re.finditer(r'\S+', line)]
+            elif cols and re.match(r'^\s*\d+\s+\d+\s+\d+\s', line):
+                cells, start = {}, 0
+                for label, end in cols:
+                    cells[label] = line[start:end + 1].strip()
+                    start = end + 1
+                cells['flags'] = line[start:].strip()
+                rows.append(cells)
+            elif cols and not line.strip():
+                cols = None   # a blank line ends the block
+
+    def num(cell):
+        return float(cell.strip('()')) if cell.strip('()') else np.nan
+
+    out = {key: np.array([num(r.get(label, '')) for r in rows])
+           for label, key in _SNOPT_ITER_COLUMNS.items()}
+    out['feasible_met'] = np.array([float(r.get('Feasible', '').startswith('(')) for r in rows])
+    out['optimal_met'] = np.array([float(r.get('Optimal', '').startswith('(')) for r in rows])
+    out['flags'] = np.array([r['flags'] for r in rows], dtype='S')
+    return out
+
+
+def parse_solve_stats(log_dir) -> dict:
+    """Solver diagnostics for a solve, as a {iterations, summary} dict ready to
+    drop into data.h5, read purely from SNOPT_print.out: its closing stats
+    block (parse_snopt_stats) and its major-iteration table
+    (parse_snopt_iterations).
+
+    log_dir is where that solve's print file is - dir_traj_opt.py points
+    SNOPT's print/summary files at the case dir (deterministic: the scratch
+    Results/<scenario>/deterministic/).
+    Falls back to the working directory, SNOPT's default location.
 
     Every key is always present. Anything unavailable (a case solved before
     this existed, or data regenerated without a matching solve) is filled with
     NaN rather than omitted, so the HDF5 schema stays fixed and MATLAB can
     isnan() instead of testing for field existence.
 
-    case_dir=None returns the NaN defaults without looking for any logs - for
+    log_dir=None returns the NaN defaults without looking for any logs - for
     data generated without a solve of its own (see dir_traj_opt.py's
-    Run_Optimization bypass), where any logs sitting in the case directory
+    Run_Optimization bypass, and pool entries), where any logs lying around
     belong to a different solution."""
     summary = {k: np.nan for _, (k, _c) in _SNOPT_STAT_LABELS.items()}
     summary.update({'f_star': np.nan, 'exit_code': np.nan, 'info_code': np.nan,
                     'exit_text': '', 'info_text': ''})
     iterations = {k: np.full(1, np.nan) for k in _SNOPT_ITER_KEYS}
+    iterations['flags'] = np.array([b''])
 
-    if case_dir is None:
+    if log_dir is None:
         return {'iterations': iterations, 'summary': summary}
 
-    # SNOPT's summary file is written to the working directory by default.
-    # Prefer a copy archived in the case dir if one is there, else fall back
-    # to that default - which assumes data generation follows the solve it
-    # belongs to, since nothing ties a root-level log to a particular case.
-    summary_path = next(
-        (p for p in (os.path.join(case_dir, SOLVE_LOG_NAMES['summary']),
-                     SOLVE_LOG_NAMES['summary']) if os.path.exists(p)),
+    print_path = next(
+        (p for p in (os.path.join(log_dir, SOLVE_LOG_NAMES['print']),
+                     SOLVE_LOG_NAMES['print']) if os.path.exists(p)),
         None,
     )
-    if summary_path is not None:
-        parsed = parse_snopt_stats(summary_path)
+    if print_path is not None:
+        parsed = parse_snopt_stats(print_path)
         # exit_text/info_text are strings - keep them out of the numeric dict
         # and hang them off as attributes via 0-d writes.
         summary.update({k: v for k, v in parsed.items() if not k.endswith('_text')})
         for k in ('exit_text', 'info_text'):
             summary[k] = parsed.get(k, '')
-
-    hist_path = os.path.join(case_dir, SOLVE_LOG_NAMES['history'])
-    if os.path.exists(hist_path):
-        try:
-            from pyoptsparse import History
-            hist = History(hist_path)
-            vals = hist.getValues(names=list(_SNOPT_ITER_KEYS), major=True)
-            for k in _SNOPT_ITER_KEYS:
-                if k in vals:
-                    iterations[k] = np.asarray(vals[k]).squeeze()
-        except Exception as e:       # a truncated/locked .hst shouldn't kill data gen
-            print(f"  (solve history unreadable, filling NaN: {e})")
+        parsed_iters = parse_snopt_iterations(print_path)
+        if len(parsed_iters['nMajor']):
+            iterations = parsed_iters
 
     return {'iterations': iterations, 'summary': summary}
 
@@ -192,24 +245,23 @@ def parse_solve_stats(case_dir) -> dict:
 # Solution (sol.h5) I/O
 # --------------------------------------------------------------------------- #
 
-_SOL_KEYS = ('X0', 'Xf', 'control_arc_hst', 'arc_length_hst', 'alpha', 'beta', 'gain_weights')
+_SOL_KEYS = ('X0', 'Xf', 'U_arc_hst', 'arc_length_hst', 'alpha', 'beta', 'gain_weights')
 
 
-def save_solution(path, xStar):
+def save_solution(path, xStar, top):
     """Write the optimizer solution to sol.h5 - only optimization variables,
     nothing derived. Each key is written iff xStar actually has it, covering
-    X0/Xf/control_arc_hst/arc_length_hst (always present) and the
+    X0/Xf/U_arc_hst/arc_length_hst (always present) and the
     genuinely-optional alpha/beta/gain_weights with the same rule.
 
     Node times are NOT stored: they are the cumulative sum of arc_length_hst
     (see propagator.node_times), and storing a derived quantity alongside the
     variable it comes from is how the two drift apart.
 
-    control_arc_hst is stored raw, in whatever units the solve actually
-    optimized in - the reg->cart map isn't invertible in general, so a
-    cartesian-ised copy could not be converted back for a hot start. Which
-    units those are is recorded in the case's case.yaml
-    (control_representation), not in sol.h5 itself."""
+    The control is stored as cartesian U_arc_hst whatever the control
+    representation (converted by top.cartesian_solution), so any sol.h5 can
+    hot-start any problem; top.native_solution converts it back."""
+    xStar = top.cartesian_solution(xStar)
     with h5py.File(path, "w") as f:
         for k in _SOL_KEYS:
             if k in xStar:
@@ -217,13 +269,29 @@ def save_solution(path, xStar):
 
 
 def load_solution(path) -> dict:
-    """Read sol.h5 back into an xStar-style dict."""
+    """Read sol.h5 back into an xStar-style dict (control as cartesian
+    U_arc_hst - see TrajectoryOptimizationProblem.native_solution)."""
     sol = {}
     with h5py.File(path, "r") as f:
         for k in _SOL_KEYS:
             if k in f:
                 sol[k] = f[k][:]
     return sol
+
+
+def equivalent_pool_entry(pool_dir, xStar, top, rtol, atol):
+    """Name of the first pool entry whose saved solution matches xStar - every
+    variable in both, compared in the saved (cartesian) form with
+    np.allclose(rtol, atol) - else None. Duplicate solves reach the same
+    minimum by different paths, hence the tolerances."""
+    x = {k: np.ravel(v) for k, v in top.cartesian_solution(xStar).items()}
+    for path in sorted(glob.glob(os.path.join(pool_dir, '*', 'sol.h5'))):   # any entry naming
+        saved = load_solution(path)
+        shared = [k for k in saved if k in x]
+        if all(saved[k].size == x[k].size and np.allclose(x[k], np.ravel(saved[k]), rtol=rtol, atol=atol)
+               for k in shared):
+            return os.path.basename(os.path.dirname(path))
+    return None
 
 
 # --------------------------------------------------------------------------- #
@@ -259,9 +327,10 @@ def save_results(case_dir, data, problem_def, solve_stats=True):
     `data` is the {Name, Orb0, Orbf, Det, MC_Runs?} dict from the detailed
     generator / MC runner; problem_def supplies the metadata + Sys.
 
-    solve_stats=False NaN-fills the solve_stats group instead of reading the
-    case directory's logs - for data whose solution did not come from a solve
-    in that directory."""
+    solve_stats: True reads the solve's SNOPT print file from case_dir, a path
+    reads it from that directory instead (a pool entry's solve logs stay in
+    the scratch deterministic/), False NaN-fills the solve_stats group - for data
+    whose solution did not come from a solve with logs at hand."""
     tg = problem_def.toggles
     det = data['Det']
     with h5py.File(os.path.join(case_dir, 'data.h5'), 'w') as f:
@@ -285,7 +354,8 @@ def save_results(case_dir, data, problem_def, solve_stats=True):
         # Always written, NaN-filled when no matching solve artifacts exist,
         # so the schema MATLAB reads never changes shape.
         _write_group(f.create_group('solve_stats'),
-                     parse_solve_stats(case_dir if solve_stats else None))
+                     parse_solve_stats(solve_stats if isinstance(solve_stats, str)
+                                       else case_dir if solve_stats else None))
 
     savemat(os.path.join(case_dir, 'Sys.mat'), problem_def.Sys)
 

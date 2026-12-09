@@ -22,7 +22,7 @@ if _REPO_ROOT not in sys.path:
 os.chdir(_REPO_ROOT)
 
 from src.postprocess.plotting import plot_case
-from src.problem.case_manifest import case_dir as build_case_dir
+from src.problem.case_manifest import case_dir as build_case_dir, pool_dir
 from src.problem.problem_definition import Toggles
 
 
@@ -35,6 +35,7 @@ if __name__ == "__main__":
     Problem_Type = "true_state"                    # deterministic | true_state | estimated_state
     Uncertainty_Repr = "cov"                       # cov | cov_sqrt | cov_per_arc | cov_sqrt_per_arc
     Measurements = ("range", "range-rate", "angles")   # estimated_state only
+    Pool_Entry = "dV0.53766_legacy"                    # deterministic only: entry in deterministic_sol_pool/
 
     # ===== Display ==============================================================
     # Plot theme:  light | dark
@@ -47,6 +48,8 @@ if __name__ == "__main__":
 
     case_dir = build_case_dir(Scenario, Toggles(problem_type=Problem_Type, uncertainty_repr=Uncertainty_Repr,
                                                    measurements=Measurements))
+    if Problem_Type == 'deterministic':
+        case_dir = os.path.join(pool_dir(Scenario), Pool_Entry)
 
     print(f"Plotting case: {case_dir}")
     plot_case(case_dir, theme=Theme, save=True, show=Show)

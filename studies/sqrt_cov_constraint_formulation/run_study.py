@@ -33,6 +33,10 @@ import numpy as np
 
 # Scenarios run, in order, when none are given on the command line (IDE run button).
 SCENARIOS = ["L2_S-NRHO_to_L2_N-NRHO", "L1_N-HO_to_L2_N-HO", "L2_S-HO_to_L1_Lyap"]
+# Deterministic pool entry (Results/<scenario>/deterministic_sol_pool/) each scenario hot-starts from.
+HOT_START_ENTRY = {"L2_S-NRHO_to_L2_N-NRHO": "dV0.53766_legacy",
+                   "L1_N-HO_to_L2_N-HO":     "dV0.25559_legacy",
+                   "L2_S-HO_to_L1_Lyap":     "dV0.30390_legacy"}
 
 # Bases a (scale k = 1/ln(a)): a fine mesh from 1.25 to 4, spaced roughly
 # evenly in k (4.48 down to 0.72) around e and sqrt(10), plus the tails.
@@ -177,7 +181,7 @@ def solve_case(scenario: str, shape: str, a_label: str):
     with step("initial guess"):
         init_guess = random_init_guess(top.variables(), jax.random.PRNGKey(1))
         init_guess = {**init_guess, **hot_start_init_guess(
-            f"Results/{scenario}/deterministic/sol.h5", top.variables())}
+            f"Results/{scenario}/deterministic_sol_pool/{HOT_START_ENTRY[scenario]}/sol.h5", top)}
     with step("building SNOPT problem", timed=True):
         optprob, sens = top.to_pyoptsparse(init_guess)
 
@@ -189,7 +193,7 @@ def solve_case(scenario: str, shape: str, a_label: str):
     stats = parse_snopt_stats(summary_file)
     snopt_summary(stats, summary_file)
 
-    save_solution(os.path.join(run_dir, 'sol.h5'), sol.xStar)
+    save_solution(os.path.join(run_dir, 'sol.h5'), sol.xStar, top)
     write_case_yaml(run_dir, scenario, toggles)
     data = generate_data(sol.xStar, scenario, toggles, run_dir)
 

@@ -5,6 +5,6 @@ control_representation: cartesian
 measurements:
 - range
 - range-rate
-gain_param_type: fulltraj_lqr
+gain_param_type: arc_lqr
 adaptive_mesh_type: fixed
-integrator: diffrax
+integrator: heyoka

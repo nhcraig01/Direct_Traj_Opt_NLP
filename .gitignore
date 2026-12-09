@@ -7,6 +7,9 @@ Results/**/data.h5
 Results/**/Sys.mat
 Results/**/*.png
 Results/**/solve_hist.hst
+# dir_traj_opt.py's scratch for deterministic solves not added to the
+# pool (Results/<scenario>/deterministic_sol_pool/)
+Results/*/deterministic/
 
 
 # Python
@@ -24,8 +27,10 @@ SNOPT_summary.out
 # profile_traj_opt.py output - regenerable JAX/XLA traces
 profile_traces/
 
-# MATLAB scratch
+# MATLAB scratch + video output (matlab/lib/video)
 *.asv
+*.mp4
+*.gif
 
 # OS / editor cruft
 desktop.ini
@@ -36,9 +41,10 @@ desktop.ini
 .claude/worktrees/
 
 # studies/<study>/ - side-by-side comparisons outside the main solver. Only the
-# scripts (and any notes) are tracked; results, run folders, archives and
+# scripts (Python + their MATLAB plotting, and any notes) are tracked; results, run folders, archives and
 # figures are regenerable and can be large.
 studies/**
 !studies/**/
 !studies/**/*.py
 !studies/**/*.md
+!studies/**/*.m

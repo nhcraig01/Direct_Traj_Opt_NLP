@@ -20,6 +20,7 @@ reconstructed from case.yaml via StochasticTOP.
 Run directly (edit the config block to pick a case) or call generate_data().
 """
 
+import glob
 import os
 import sys
 
@@ -35,7 +36,7 @@ import jax
 jax.config.update('jax_enable_x64', True)
 jax.config.update('jax_platform_name', 'cpu')
 
-from src.problem.case_manifest import case_dir as build_case_dir, load_case_spec
+from src.problem.case_manifest import case_dir as build_case_dir, load_case_spec, pool_dir
 from src.postprocess.detailed_trajectory import generate_detailed_data
 from src.utils.console import banner, saved, step
 from src.utils.io import yaml_load, load_solution, save_results
@@ -49,8 +50,9 @@ def generate_data(xStar, scenario, toggles, case_dir, seed=0, solve_stats=True):
     grouped data.h5 + Sys.mat into case_dir.
 
     xStar/toggles are passed in rather than read from case_dir, so the solution
-    need not be the one sitting in that directory. solve_stats=False NaN-fills
-    the solve_stats group, for a solution that wasn't produced by a solve there.
+    need not be the one sitting in that directory. solve_stats as in
+    save_results: True = the solve's logs are in case_dir, a path = they're
+    there, False = NaN-fill (no solve logs for this solution).
     """
     problem_def = build_problem_def(yaml_load(f"Scenarios/{scenario}.yaml"), toggles)
 
@@ -79,16 +81,27 @@ if __name__ == "__main__":
     # ===== Problem: locates Results/<scenario>/<case>/ (same names as dir_traj_opt.py).
     # The toggles used to rebuild the problem come from the case's case.yaml.
     Scenario = "L2_S-NRHO_to_L2_N-NRHO"
-    Problem_Type = "true_state"                    # deterministic | true_state | estimated_state
+    Problem_Type = "deterministic"                    # deterministic | true_state | estimated_state
     Uncertainty_Repr = "cov"                       # cov | cov_sqrt | cov_per_arc | cov_sqrt_per_arc
     Measurements = ("range", "range-rate", "angles")   # estimated_state only
+    # deterministic only: an entry in deterministic_sol_pool/, or "all" for every
+    # entry that doesn't have a data.h5 yet
+    Pool_Entry = "all"
 
-    case_dir = build_case_dir(Scenario, Toggles(problem_type=Problem_Type, uncertainty_repr=Uncertainty_Repr,
-                                                measurements=Measurements))
+    case_dirs = [build_case_dir(Scenario, Toggles(problem_type=Problem_Type, uncertainty_repr=Uncertainty_Repr,
+                                                  measurements=Measurements))]
+    pooled = Problem_Type == 'deterministic'
+    if pooled and Pool_Entry == "all":
+        case_dirs = [d for d in sorted(glob.glob(os.path.join(pool_dir(Scenario), 'dV*')))
+                     if not os.path.exists(os.path.join(d, 'data.h5'))]
+        print(f"{len(case_dirs)} pool entries without a data.h5")
+    elif pooled:
+        case_dirs = [os.path.join(pool_dir(Scenario), Pool_Entry)]
 
     # The reading lives here, not in generate_data().
-    scenario_name, toggles = load_case_spec(case_dir)
-    xStar = load_solution(os.path.join(case_dir, 'sol.h5'))
-    banner(scenario_name, toggles, [('data', "regenerating from the case's sol.h5")])
-    generate_data(xStar, scenario_name, toggles, case_dir)
-    saved(case_dir, ['data.h5', 'Sys.mat'])
+    for case_dir in case_dirs:
+        scenario_name, toggles = load_case_spec(case_dir)
+        xStar = load_solution(os.path.join(case_dir, 'sol.h5'))
+        banner(scenario_name, toggles, [('data', f"regenerating from {case_dir}/sol.h5")])
+        generate_data(xStar, scenario_name, toggles, case_dir, solve_stats=not pooled)   # pool entries carry no logs
+        saved(case_dir, ['data.h5', 'Sys.mat'])

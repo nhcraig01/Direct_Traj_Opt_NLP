@@ -84,3 +84,24 @@ def case_dir(scenario: str, toggles: Toggles, root: str = 'Results') -> str:
         if toggles.problem_type.lower() == 'estimated_state':
             parts.append('_'.join(toggles.measurements))
     return os.path.join(*parts)
+
+
+def pool_dir(scenario: str, root: str = 'Results') -> str:
+    """Deterministic solution pool: <root>/<scenario>/deterministic_sol_pool/."""
+    return os.path.join(root, scenario, 'deterministic_sol_pool')
+
+
+def pool_entry_id(seed=None, sigma=None, parent=None) -> str:
+    """Identity part of a pool entry's name: s<seed>_sig<sigma> for a seeded
+    cold start, <parent id>_hs when hot-started from another entry, else 'legacy'."""
+    if parent is not None:
+        return os.path.basename(parent).split('_', 1)[1] + '_hs'
+    if seed is not None:
+        return f"s{seed}_sig{sigma:.2e}"
+    return 'legacy'
+
+
+def pool_entry_dir(scenario: str, dV: float, seed=None, sigma=None, parent=None, root: str = 'Results') -> str:
+    """Pool entry dir, dV-first so a listing sorts by dV [km/s]:
+    dV0.53766_s12_sig3.16e-04, dV..._s12_sig3.16e-04_hs, dV..._legacy."""
+    return os.path.join(pool_dir(scenario, root), f"dV{dV:.5f}_{pool_entry_id(seed, sigma, parent)}")

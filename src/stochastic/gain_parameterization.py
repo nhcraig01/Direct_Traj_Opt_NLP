@@ -5,8 +5,10 @@ GainParameterization <|-- LQRFullTrajGains (Gain_Type == 'fulltraj_lqr')
 
 Each subclass owns its optimization variable (gain_weights, size N_arcs*2)
 and its compute_gains() implementation. compute_gains() takes sol_data
-(already carrying A_arc_hst/B_arc_hst from StateSensitivityPropagator) and
-problem_def, and returns sol_data with K_arc_hst added.
+(already carrying A_arc_hst/B_arc_hst from StateSensitivityPropagator and
+Hq_arc_hst from the ControlRepresentation) and problem_def, and returns
+sol_data with K_arc_hst added. The LQR is solved on B_eff = B @ Hq, so K is
+in the representation's native units (identity Hq for cartesian).
 
 StochasticTOP merges gain_param.variables() into its own variables() list
 and calls gain_param.compute_gains() between propagation and covariance
@@ -80,7 +82,7 @@ class LQRArcGains(GainParameterization):
         K_arc_hst = xi2K_vmap(
             gain_weights,
             sol_data['A_arc_hst'],
-            sol_data['B_arc_hst'],
+            sol_data['B_arc_hst'] @ sol_data['Hq_arc_hst'],   # B_eff: K maps dx -> dq
             control_norms,
         )
         sol_data['K_arc_hst'] = K_arc_hst
@@ -127,7 +129,7 @@ class LQRFullTrajGains(GainParameterization):
         xi_v = gain_weights[:, 1]
 
         A_rv = sol_data['A_arc_hst'][:, :6, :6]
-        B_rv = sol_data['B_arc_hst'][:, :6, :]
+        B_rv = (sol_data['B_arc_hst'] @ sol_data['Hq_arc_hst'])[:, :6, :]   # B_eff: K maps dx -> dq
 
         R_i = jnp.eye(dims.control_dim)
         P_trg_rr_inv = P_targ_inv[:3, :3]

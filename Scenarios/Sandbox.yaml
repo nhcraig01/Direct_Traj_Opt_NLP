@@ -21,15 +21,15 @@ traj_parameters:
 
 boundary_conditions:
   t0: "2026-01-01T00:00:00"   # Initial epoch (ISO 8601) - used only to compute elapsed transfer time, not absolute ephemeris (could be used for time non-autonomous sytems in the future)
-  tf: "2026-01-16T00:00:00"   # Final epoch - (tf - t0) sets the total nondimensional transfer time
+  tf: "2026-02-01T00:00:00"   # Final epoch - (tf - t0) sets the total nondimensional transfer time
   tf_T: 0.01                    # Post-insertion "safety coast" duration, in days, propagated with zero control past the final node
   initial_orbit:                       # Departure orbit, pulled from a precomputed periodic-orbit family file
-    family_path: 'data/EarthMoon_System/L1_N_Halo.h5'  # HDF5 family file (X_hst/t_hst/JCs/STMs/BrkVals) - see data/EarthMoon_System/
-    Orb_ID: 200                                       # Index into the family selecting a specific periodic orbit
+    family_path: 'data/EarthMoon_System/L2_S_Halo.h5'  # HDF5 family file (X_hst/t_hst/JCs/STMs/BrkVals) - see data/EarthMoon_System/
+    Orb_ID: 313                                       # Index into the family selecting a specific periodic orbit
     Start_Idx: 0                                       # Index into that orbit's saved states selecting the phasing start point
   final_orbit:                          # Arrival orbit - same schema as initial_orbit
-    family_path: 'data/EarthMoon_System/L2_S_Halo.h5'
-    Orb_ID: 50
+    family_path: 'data/EarthMoon_System/L1_N_Halo.h5'
+    Orb_ID: 10
     Start_Idx: 0
   alpha:                               # Departure phasing variable bounds, as a fraction of the departure orbit's period; min == max pins it
     min: 0.0

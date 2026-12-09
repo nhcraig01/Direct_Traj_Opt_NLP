@@ -36,6 +36,8 @@ import h5py
 import numpy as np
 
 NRHO, NHO, LYAP = "L2_S-NRHO_to_L2_N-NRHO", "L1_N-HO_to_L2_N-HO", "L2_S-HO_to_L1_Lyap"
+# Deterministic pool entry (Results/<scenario>/deterministic_sol_pool/) the 'hot' cases start from.
+HOT_START_ENTRY = {NRHO: "dV0.53766_legacy", NHO: "dV0.25559_legacy"}
 # case id -> (scenario, feedback type or None for deterministic, start: seed int or 'hot')
 CASES = {
     'det_NRHO_s1': (NRHO, None, 1), 'det_NRHO_s2': (NRHO, None, 2),
@@ -116,7 +118,7 @@ def solve_case(case_id: str, integrator: str):
     top = DeterministicTOP(pd) if deterministic else StochasticTOP(pd)
     guess = random_init_guess(top.variables(), jax.random.PRNGKey(start if start != 'hot' else 1))
     if start == 'hot':
-        guess = {**guess, **hot_start_init_guess(f"Results/{scenario}/deterministic/sol.h5", top.variables())}
+        guess = {**guess, **hot_start_init_guess(f"Results/{scenario}/deterministic_sol_pool/{HOT_START_ENTRY[scenario]}/sol.h5", top)}
 
     t0 = time.perf_counter()
     optprob, sens = top.to_pyoptsparse(guess)     # includes the first evaluation (and compile)

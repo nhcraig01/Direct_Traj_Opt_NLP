@@ -47,8 +47,9 @@ def generate_detailed_data(problem_def, top, xStar):
 
     # Coerce to jax - xStar loaded from sol.h5 is numpy, and the gain fori_loop
     # indexes it with a traced loop variable (fine under the optimizer's jit,
-    # but not eager on numpy arrays).
-    xStar = {k: jnp.asarray(v) for k, v in xStar.items()}
+    # but not eager on numpy arrays). A cartesian U_arc_hst (from sol.h5) is
+    # converted to top's control representation first.
+    xStar = {k: jnp.asarray(v) for k, v in top.native_solution(xStar).items()}
 
     prop = top._propagator
     X0, Xf = xStar['X0'], xStar['Xf']
@@ -276,5 +277,6 @@ def generate_detailed_data(problem_def, top, xStar):
                 'P_XT_targ': P_XT_targ, 'P_Targ_hst': P_Targ_hst})
     if estimated:
         det.update({'Phat_hst': Phat_hst, 'Ptild_hst': Ptild_hst, 'Phattild_hst': Phattild_hst,
-                    'H_hst': H_hst, 'L_hst': L_hst, 'P_v_hst': P_v_hst})
+                    'H_hst': H_hst, 'L_hst': L_hst, 'P_v_hst': P_v_hst,
+                    'h_hst': meas.h_vmap(X_hst)})   # nominal measurements along the whole trajectory (ND)
     return out

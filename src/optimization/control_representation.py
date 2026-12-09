@@ -62,6 +62,7 @@ def _arc_blocks(problem_def: ProblemDefinition, M: Array) -> Array:
 class ControlRepresentation:
     """+variables(problem_def, scale) : list[OptimizationVariable]
     +to_cartesian(problem_def, U_repr_flat) : array
+    +from_cartesian(problem_def, U_cart_flat) : array
     +control_jacobian_hst(problem_def, sol_data) : array
     +control_norm_term(problem_def, sol_data) : array
     +stochastic_objective_term(problem_def, sol_data, error_propagator) : array
@@ -74,9 +75,24 @@ class ControlRepresentation:
     """
 
     def variables(self, problem_def: ProblemDefinition, scale: float) -> list[OptimizationVariable]:
-        raise NotImplementedError
+        """The random guess is drawn in cartesian and mapped in via from_cartesian()."""
+        dims = problem_def.dims
+        U_size = dims.control_dim * dims.N_arcs
+        return [
+            OptimizationVariable(
+                name='control_arc_hst', size=U_size,
+                lower=-jnp.ones(U_size), upper=jnp.ones(U_size), value=jnp.zeros(U_size),
+                guess_fn=lambda key, prior: self.from_cartesian(
+                    problem_def, jnp.sqrt(scale) * jax.random.normal(key, shape=(U_size,))),
+            ),
+        ]
 
     def to_cartesian(self, problem_def: ProblemDefinition, U_repr_flat: Array) -> Array:
+        raise NotImplementedError
+
+    def from_cartesian(self, problem_def: ProblemDefinition, U_cart_flat: Array) -> Array:
+        """Inverse of to_cartesian() - for initial guesses / hot starts, which
+        are always given in cartesian."""
         raise NotImplementedError
 
     def to_cartesian_single(self, problem_def: ProblemDefinition, U_repr_vec: Array) -> Array:
@@ -126,19 +142,11 @@ class CartesianControl(ControlRepresentation):
     because the stochastic TCM is zero-mean and adds linearly to the nominal
     thrust vector before the (separately handled) norm is taken."""
 
-    def variables(self, problem_def: ProblemDefinition, scale: float) -> list[OptimizationVariable]:
-        dims = problem_def.dims
-        U_size = dims.control_dim * dims.N_arcs
-        return [
-            OptimizationVariable(
-                name='control_arc_hst', size=U_size,
-                lower=-jnp.ones(U_size), upper=jnp.ones(U_size), value=jnp.zeros(U_size),
-                guess_fn=lambda key, prior: jnp.sqrt(scale) * jax.random.normal(key, shape=(U_size,)),
-            ),
-        ]
-
     def to_cartesian(self, problem_def: ProblemDefinition, U_repr_flat: Array) -> Array:
         return U_repr_flat
+
+    def from_cartesian(self, problem_def: ProblemDefinition, U_cart_flat: Array) -> Array:
+        return U_cart_flat
 
     def to_cartesian_single(self, problem_def: ProblemDefinition, U_repr_vec: Array) -> Array:
         return U_repr_vec
@@ -209,23 +217,14 @@ class RegularizedControl(ControlRepresentation):
     dimension).
     """
 
-    def variables(self, problem_def: ProblemDefinition, scale: float) -> list[OptimizationVariable]:
-        dims = problem_def.dims
-        U_size = dims.control_dim * dims.N_arcs
-        return [
-            OptimizationVariable(
-                name='control_arc_hst', size=U_size,
-                lower=-jnp.ones(U_size), upper=jnp.ones(U_size), value=jnp.zeros(U_size),
-                guess_fn=lambda key, prior: U_cart_to_U_reg_vmap(
-                    (jnp.sqrt(scale) * jax.random.normal(key, shape=(U_size,))).reshape(dims.N_arcs, dims.control_dim)
-                ).flatten(),
-            ),
-        ]
-
     def to_cartesian(self, problem_def: ProblemDefinition, U_repr_flat: Array) -> Array:
         dims = problem_def.dims
         U_reg_arc_hst = U_repr_flat.reshape(dims.N_arcs, dims.control_dim)
         return U_reg_to_U_cart_vmap(U_reg_arc_hst).flatten()
+
+    def from_cartesian(self, problem_def: ProblemDefinition, U_cart_flat: Array) -> Array:
+        dims = problem_def.dims
+        return U_cart_to_U_reg_vmap(U_cart_flat.reshape(dims.N_arcs, dims.control_dim)).flatten()
 
     def to_cartesian_single(self, problem_def: ProblemDefinition, U_repr_vec: Array) -> Array:
         return U_reg_to_U_cart(U_repr_vec)

@@ -35,19 +35,17 @@ def random_init_guess(variables: list[OptimizationVariable], key: Array) -> dict
     return init_guess
 
 
-def hot_start_init_guess(path: str, variables: list[OptimizationVariable]) -> dict[str, Array]:
-    """Load an override dict from a previously saved solution (HDF5, see
-    Lib.utilities.save_OptimizerSol).
+def hot_start_init_guess(path: str, top) -> dict[str, Array]:
+    """Load an override dict from a previously saved solution (sol.h5, see
+    src.utils.io.save_solution).
 
-    Only entries whose name matches a variable in `variables` are kept, so a
-    deterministic solution can hot-start a stochastic problem - extra
-    variables like gain_weights simply fall back to variables()'s default
-    value.
+    The saved cartesian U_arc_hst is converted to top's control
+    representation. Only entries whose name matches one of top's variables
+    are kept, so a deterministic solution can hot-start a stochastic problem -
+    extra variables like gain_weights simply fall back to variables()'s
+    default value.
     """
-    names = {v.name for v in variables}
-    init_guess = {}
+    names = {v.name for v in top.variables()}
     with h5py.File(path, "r") as f:
-        for name in f.keys():
-            if name in names:
-                init_guess[name] = jnp.asarray(f[name][:])
-    return init_guess
+        saved = {name: jnp.asarray(f[name][:]) for name in f.keys()}
+    return {k: v for k, v in top.native_solution(saved).items() if k in names}

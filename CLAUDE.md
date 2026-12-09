@@ -133,13 +133,9 @@ re-deriving or something regresses:
   cold-start SNOPT solve (`dir_traj_opt.py`, deterministic,
   `L2_S-NRHO_to_L2_N-NRHO`) both completed successfully, and MATLAB
   `Plotting.m` was repointed and plots correctly.
-- **`Plotting/Plotting.m`'s `repo` variable was updated** — but only in the
-  live OneDrive copy the user actually runs from
-  (`OneDrive - purdue.edu/Grad School/Project Code/Direct_Traj_Opt_NLP/Plotting/Plotting.m`),
-  **not** in the repo's own tracked `Plotting` symlink (still points at the
-  old WSL UNC path, still broken on macOS). Fixing that symlink was
-  explicitly deferred by the user this session — still open, see
-  "Environment / setup notes" below.
+- **MATLAB plotting moved into the repo (2026-11-13)** — superseding the
+  old OneDrive-only `Plotting/` folder and the dead tracked `Plotting`
+  symlink (removed). See "Environment / setup notes" below.
 
 ### A gotcha hit on the WSL machine (README-polish session)
 
@@ -172,13 +168,21 @@ often the actual fix.
   (`OneDrive - purdue.edu/Grad School/Project Code/snopt7.7/snopt7/`) with
   a local build copy at `~/snopt7`. See "macOS setup" above for the full
   list of gotchas hit getting here.
-- `Plotting/Plotting.m` (MATLAB) — the live OneDrive copy the user actually
-  runs has been repointed at the local Mac repo path and works correctly
-  (see "macOS setup" above). The repo's own tracked `Plotting` symlink is a
-  separate, still-open item: it still points at the old WSL UNC path
-  (`\\wsl.localhost\Ubuntu-22.04\...`), still broken on macOS, and the user
-  explicitly deferred fixing it. Don't assume it's resolved just because
-  the OneDrive copy is.
+- **MATLAB plotting lives in the repo** (moved 2026-11-13). The rule: a
+  driver sits next to the data it reads, and reusable code lives in `matlab/`.
+  - `Results/*.m`: case, pool and video drivers.
+  - `studies/<study>/*.m`: each study's plotting.
+  - `matlab/lib/`: plotters, axes, io, util, bodies (vendored `plot_Earth`/
+    `plot_Moon` + downsized NASA textures, formerly in the user's personal
+    `~/Documents/MATLAB`), and video.
+  - Each driver finds `<repo>/matlab` by walking up from `pwd`, then calls
+    `repo = traj_paths()`. So it runs from the repo root or below with no
+    setup; adding `<repo>/matlab` to the MATLAB path is optional.
+  - The old OneDrive `Plotting/` folder is a backup only, kept until the
+    user confirms every driver runs from the repo; it holds the dropped dead
+    code, scratch files and the ~420 MB of videos.
+  - `Results/Video_Generation.m` still uses the pre-restructure
+    `./Scenarios/` paths and is pending a rewrite.
 - `.claude/settings.local.json` should be gitignored (personal/local
   permission allowlist, not meant to be shared) — check `.gitignore` still
   has this if it's ever missing.

@@ -92,7 +92,10 @@ Scenarios/<scenario>.yaml     # Input configs, one file per transfer scenario (s
 data/EarthMoon_System/        # System constants + precomputed periodic-orbit families
 Results/<scenario>/<case>/    # Outputs: sol.h5 + case.yaml are committed (tiny); data.h5/Sys.mat/*.png are gitignored
                               #   <case> = deterministic | true_state/<repr> | estimated_state/<repr>/<measurements>
-studies/<study>/              # Side-by-side comparisons outside the main solver (scripts tracked, outputs gitignored)
+Results/*.m                   # MATLAB plotting drivers for Results/ data (see "MATLAB plotting" below)
+studies/<study>/              # Side-by-side comparisons outside the main solver: scripts + their MATLAB
+                              #   plotting tracked, outputs gitignored
+matlab/                       # MATLAB plotting library (no drivers): traj_paths.m + lib/
 src/
   problem/       ProblemDefinition, Toggles, OptimizationVariable, the case.yaml manifest
   dynamics/      CR3BP equations of motion, the diffrax-based propagator + sensitivities
@@ -109,11 +112,30 @@ plot_traj.py      # Entry point 3: plot
 
 The pipeline is three separate stages, each a standalone script with a config block at the top you edit directly (no CLI flags):
 
-1. **`dir_traj_opt.py`** — builds the problem from a `Scenarios/<scenario>.yaml`, runs SNOPT, and writes `Results/<scenario>/<case>/{sol.h5, case.yaml}`. The problem is picked by `Problem_Type` (`deterministic` | `true_state` | `estimated_state`) and, for stochastic problems, `Uncertainty_Repr` (`cov` | `cov_sqrt`, plus `cov_per_arc` | `cov_sqrt_per_arc` for `true_state`). Set `Hot_Start_Case` (a path relative to `Results/<scenario>/`, e.g. `"deterministic"`) to warm-start from a previously solved case in the same scenario (variable shapes must match exactly — mesh resampling on hot-start isn't supported). Set `Generate_Data = True` to chain step 2 automatically after solving.
+1. **`dir_traj_opt.py`** — builds the problem from a `Scenarios/<scenario>.yaml`, runs SNOPT, and writes `Results/<scenario>/<case>/{sol.h5, case.yaml}`. The problem is picked by `Problem_Type` (`deterministic` | `true_state` | `estimated_state`) and, for stochastic problems, `Uncertainty_Repr` (`cov` | `cov_sqrt`, plus `cov_per_arc` | `cov_sqrt_per_arc` for `true_state`). Deterministic solves go into the scenario's solution pool, `Results/<scenario>/deterministic_sol_pool/dV<ΔV km/s>_s<Seed>_sig<Control_Sigma>/` (feasible solves only; infeasible ones and the SNOPT logs are kept in the gitignored scratch `Results/<scenario>/deterministic/`), and `studies/global_search/` fills the pool over a seed × σ_u sweep. Set `Hot_Start_Case` (a path relative to `Results/<scenario>/`, e.g. `"deterministic_sol_pool/dV0.53766_legacy"`) to warm-start from a previously solved case in the same scenario (variable shapes must match exactly — mesh resampling on hot-start isn't supported). Set `Generate_Data = True` to chain step 2 automatically after solving.
 2. **`generate_data.py`** — given a case directory, rebuilds the exact problem from its `case.yaml` (no need to re-specify anything), replays the solution at detailed resolution, runs the Monte Carlo trials (dispatched automatically to the right runner based on the case's feedback type), and writes `data.h5` + `Sys.mat`.
 3. **`plot_traj.py`** — reads a case directory's `data.h5` and produces two simple figures: a 3D trajectory + control profile (always), and a Monte Carlo true-state deviation history with 3σ envelope (stochastic cases only).
 
 Because `sol.h5` + `case.yaml` for every scenario/case combination already in `Results/` are committed, you can run steps 2–3 directly on any of them without *solving* anything yourself first — e.g. edit `generate_data.py`'s config block to point at `Results/L2_S-NRHO_to_L2_N-NRHO/true_state/cov/` and run it. This doesn't mean `pyoptsparse` is skippable, though: `src/utils/io.py` and `src/optimization/trajectory_optimization_problem.py` both import it at module load time regardless of whether SNOPT is actually invoked, so steps 2–3 still need the full [SNOPT / pyoptsparse setup](#snopt--pyoptsparse-setup) done first, even if you never plan to solve anything yourself (could be a work around here).
+
+## MATLAB plotting
+
+The polished (paper/presentation) figures are MATLAB. A driver script sits
+next to the data it reads; `matlab/` holds only the shared library.
+
+- **`Results/Plotting.m`:** one case (deterministic / true_state / estimated_state).
+- **`Results/Det_Pool_Plotting.m`:** a scenario's deterministic solution pool, interactive.
+- **`Results/Video_Generation.m`:** animation (outdated paths, pending rewrite).
+- **`studies/<study>/*_Plotting.m`:** each study's figures, next to its `run_study.py` and `runs/`.
+- **`matlab/lib/`:** `plotters/`, `axes/` (init/update pairs), `io/` (`load_TrajData`),
+  `util/`, `bodies/` (textured Earth/Moon, NASA public-domain maps) and `video/`.
+
+Run any driver with MATLAB's current folder at the repo root or anywhere
+below it, e.g. Run Section from the root, or Run with "Change Folder". Each driver
+finds `<repo>/matlab` by walking up from the current folder, then calls
+`repo = traj_paths();`, which puts `matlab/lib` on the path and returns the
+repo root, so no paths are hard-coded. To run from anywhere, optionally add
+`<repo>/matlab` to the MATLAB path once (Home → Set Path → Add Folder → Save).
 
 ## Scenario config format
 

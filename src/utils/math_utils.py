@@ -116,9 +116,10 @@ U_reg_to_U_cart_vmap = jax.vmap(U_reg_to_U_cart, in_axes=(0,))
 
 def U_cart_to_U_reg(U_cart):
     """Convert cartesian control to regularized through non-linear transform.
-    Singular where U_cart points purely in -x (or is zero): reg_x -> 0 there and
-    reg_y/reg_z are genuinely undefined (a whole circle of solutions maps to the
-    same U_cart) - falls back to the zero vector rather than dividing by ~0.
+    Picks the reg_x >= 0 branch (q and -q map to the same U_cart).
+    Singular where U_cart points purely in -x: reg_x = 0 and any
+    reg_y^2 + reg_z^2 = |U_cart| works, so (0, sqrt|U_cart|, 0) is used
+    (the zero vector for U_cart = 0).
     jnp.where (not Python if/elif) so this is safe under vmap/grad; the safe
     denominator avoids a real 0/0 in the graph, which would otherwise poison
     gradients through the masked-out branch too."""
@@ -127,7 +128,7 @@ def U_cart_to_U_reg(U_cart):
 
     reg_x = jnp.sqrt(jnp.maximum(U_x + U_cart_norm, 0.0) / 2)
     safe_reg_x = jnp.where(reg_x > 0, reg_x, 1.0)
-    reg_y = jnp.where(reg_x > 0, U_y / (2 * safe_reg_x), 0.0)
+    reg_y = jnp.where(reg_x > 0, U_y / (2 * safe_reg_x), jnp.sqrt(U_cart_norm))
     reg_z = jnp.where(reg_x > 0, U_z / (2 * safe_reg_x), 0.0)
 
     U_reg = jnp.array([reg_x, reg_y, reg_z])

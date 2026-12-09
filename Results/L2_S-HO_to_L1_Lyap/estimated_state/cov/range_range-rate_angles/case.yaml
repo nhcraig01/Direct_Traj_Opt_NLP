@@ -6,6 +6,6 @@ measurements:
 - range
 - range-rate
 - angles
-gain_param_type: fulltraj_lqr
-adaptive_mesh_type: adaptive_fixedtof
-integrator: diffrax
+gain_param_type: arc_lqr
+adaptive_mesh_type: fixed
+integrator: heyoka

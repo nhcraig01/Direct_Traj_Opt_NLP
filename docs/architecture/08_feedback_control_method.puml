@@ -4,7 +4,7 @@ title ErrorPropagator - Hierarchy (was FeedbackControlMethod)
 
 note as N0
   RENAMED from FeedbackControlMethod to ErrorPropagator.
-  Lives in src/stochastic/error_propagator.py. Every subclass
+  Lives in src/stochastic/error_propagator/. Every subclass
   shares a uniform __init__(problem_def) signature so
   StochasticTOP.__init__ can dispatch via a single
   {name: cls} dict lookup instead of an if/elif chain - each

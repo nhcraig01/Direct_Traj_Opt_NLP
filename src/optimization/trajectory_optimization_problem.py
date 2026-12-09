@@ -84,6 +84,25 @@ class TrajectoryOptimizationProblem:
     def propagate(self, sol_data: dict) -> dict:
         return self._propagator.propagate(self._problem_def, sol_data)
 
+    def cartesian_solution(self, x: dict) -> dict:
+        """x with control_arc_hst swapped for the cartesian U_arc_hst - the
+        form saved to sol.h5, whatever the control representation."""
+        x = dict(x)
+        if 'control_arc_hst' in x:
+            U = jnp.asarray(x.pop('control_arc_hst')).flatten()
+            x['U_arc_hst'] = self._control_repr.to_cartesian(self._problem_def, U)
+        return x
+
+    def native_solution(self, x: dict) -> dict:
+        """Inverse of cartesian_solution(): a cartesian U_arc_hst (hot start,
+        hand-built guess) becomes control_arc_hst in this problem's units.
+        Leaves an x without U_arc_hst untouched."""
+        x = dict(x)
+        if 'U_arc_hst' in x:
+            U = jnp.asarray(x.pop('U_arc_hst')).flatten()
+            x['control_arc_hst'] = self._control_repr.from_cartesian(self._problem_def, U)
+        return x
+
     def objective(self, sol_data: dict) -> float:
         raise NotImplementedError
 
@@ -139,7 +158,12 @@ class DeterministicTOP(TrajectoryOptimizationProblem):
     The control variable is always 'control_arc_hst' whatever the
     representation; evaluate() converts it once, up front, into the derived
     cartesian 'U_arc_hst' that the propagator and everything physical
-    downstream consumes."""
+    downstream consumes.
+
+    control_sigma is the (cartesian) std-dev of the random control guess -
+    set it before random_init_guess(); it never touches evaluate()."""
+
+    control_sigma = 1e-4
 
     def __init__(self, problem_def: ProblemDefinition):
         propagator = _build_propagator(problem_def, sensitivities=False)
@@ -161,7 +185,7 @@ class DeterministicTOP(TrajectoryOptimizationProblem):
         bc = self._problem_def.boundary_conditions
 
         variables_list = [
-            *self._control_repr.variables(self._problem_def, scale=3e-3),
+            *self._control_repr.variables(self._problem_def, scale=self.control_sigma ** 2),
             OptimizationVariable(
                 name='alpha', size=1,
                 lower=jnp.asarray(bc.alpha_min), upper=jnp.asarray(bc.alpha_max), value=jnp.asarray(bc.alpha_min),

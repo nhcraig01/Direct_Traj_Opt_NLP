@@ -1,0 +1,8 @@
+scenario: L1_N-HO_to_L2_N-HO
+problem_type: deterministic
+uncertainty_repr: cov
+control_representation: cartesian
+measurements: []
+gain_param_type: fulltraj_lqr
+adaptive_mesh_type: fixed
+integrator: heyoka

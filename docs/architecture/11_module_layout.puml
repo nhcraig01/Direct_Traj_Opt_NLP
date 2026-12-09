@@ -52,7 +52,7 @@ package "src.dynamics" {
 }
 
 package "src.stochastic" {
-  [error_propagator.py] as error_prop
+  [error_propagator/] as error_prop
   note right of error_prop
     ErrorPropagator hierarchy - see
     08_feedback_control_method.puml
